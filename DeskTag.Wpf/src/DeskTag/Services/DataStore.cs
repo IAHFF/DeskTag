@@ -91,31 +91,91 @@ public sealed class DataStore
         });
     }
 
-    public List<TagRule> ListTags() => Load().Tags.OrderBy(t => t.SortOrder).ThenBy(t => t.CreatedAt).ToList();
+    /// <summary>
+    /// 按“主标签 → 其下所有子标签”的层级顺序返回标签列表，并填充 DisplayPath。
+    /// 孤儿标签（父标签意外缺失）自动按主标签展示，保证数据永不丢失。
+    /// </summary>
+    public List<TagRule> ListTags()
+    {
+        List<TagRule> all = Load().Tags
+            .OrderBy(t => t.SortOrder)
+            .ThenBy(t => t.CreatedAt)
+            .ToList();
 
-    public TagRule? GetTag(string tagId) => Load().Tags.FirstOrDefault(t => t.Id == tagId);
+        var byId = all.ToDictionary(t => t.Id);
+        var roots = all.Where(t => string.IsNullOrWhiteSpace(t.ParentId) || !byId.ContainsKey(t.ParentId!)).ToList();
+        var childrenByParent = all
+            .Where(t => !string.IsNullOrWhiteSpace(t.ParentId) && byId.ContainsKey(t.ParentId!))
+            .GroupBy(t => t.ParentId!)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var ordered = new List<TagRule>(all.Count);
+        foreach (TagRule root in roots)
+        {
+            root.DisplayPath = $"#{root.Name}";
+            ordered.Add(root);
+
+            if (childrenByParent.TryGetValue(root.Id, out List<TagRule>? children))
+            {
+                foreach (TagRule child in children)
+                {
+                    child.DisplayPath = $"#{root.Name} / {child.Name}";
+                    ordered.Add(child);
+                }
+            }
+        }
+        return ordered;
+    }
+
+    /// <summary>仅返回所有主标签（不含子标签）。</summary>
+    public List<TagRule> ListRootTags() => ListTags().Where(t => !t.IsSubTag).ToList();
+
+    /// <summary>返回指定主标签下的所有子标签。</summary>
+    public List<TagRule> ListChildTags(string parentId) =>
+        ListTags().Where(t => string.Equals(t.ParentId, parentId, StringComparison.Ordinal)).ToList();
+
+    public TagRule? GetTag(string tagId) => ListTags().FirstOrDefault(t => t.Id == tagId);
 
     public TagRule AddTag(
         string name,
         string targetDir,
         string color = "#2563EB",
         MoveMode moveMode = MoveMode.Move,
-        ConflictPolicy conflictPolicy = ConflictPolicy.Rename)
+        ConflictPolicy conflictPolicy = ConflictPolicy.Rename,
+        string? parentId = null)
     {
         string cleanName = name.Trim();
         string cleanDir = Path.GetFullPath(targetDir.Trim());
+        string? cleanParent = string.IsNullOrWhiteSpace(parentId) ? null : parentId.Trim();
         if (string.IsNullOrEmpty(cleanName)) throw new ArgumentException("标签名称不能为空");
 
         return Update(state =>
         {
-            if (state.Tags.Any(t => string.Equals(t.Name, cleanName, StringComparison.OrdinalIgnoreCase)))
+            if (cleanParent is not null)
             {
-                throw new InvalidOperationException($"标签“{cleanName}”已存在");
+                TagRule? parent = state.Tags.FirstOrDefault(t => t.Id == cleanParent);
+                if (parent is null)
+                {
+                    throw new InvalidOperationException("所选主标签不存在");
+                }
+                if (!string.IsNullOrWhiteSpace(parent.ParentId))
+                {
+                    throw new InvalidOperationException("仅支持“主标签 → 子标签”两级层级，不能在子标签下继续嵌套");
+                }
+            }
+
+            // 同级下不允许重名；不同主标签下允许同名子标签（例如 #项目A/合同 与 #项目B/合同）
+            if (state.Tags.Any(t =>
+                string.Equals(t.ParentId ?? string.Empty, cleanParent ?? string.Empty, StringComparison.Ordinal) &&
+                string.Equals(t.Name, cleanName, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException($"同级下已存在名为“{cleanName}”的标签");
             }
 
             int nextOrder = state.Tags.Count == 0 ? 0 : state.Tags.Max(t => t.SortOrder) + 1;
             var tag = new TagRule
             {
+                ParentId = cleanParent,
                 Name = cleanName,
                 TargetDir = cleanDir,
                 Color = color,
@@ -132,18 +192,41 @@ public sealed class DataStore
     {
         string cleanName = updated.Name.Trim();
         string cleanDir = Path.GetFullPath(updated.TargetDir.Trim());
+        string? cleanParent = string.IsNullOrWhiteSpace(updated.ParentId) ? null : updated.ParentId.Trim();
         if (string.IsNullOrEmpty(cleanName)) throw new ArgumentException("标签名称不能为空");
 
         Update(state =>
         {
-            if (state.Tags.Any(t => t.Id != updated.Id && string.Equals(t.Name, cleanName, StringComparison.OrdinalIgnoreCase)))
-            {
-                throw new InvalidOperationException($"标签“{cleanName}”已存在");
-            }
-
             TagRule? existing = state.Tags.FirstOrDefault(t => t.Id == updated.Id);
             if (existing is null) return;
 
+            if (cleanParent is not null)
+            {
+                if (string.Equals(cleanParent, updated.Id, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException("不能将标签设为自身的子标签");
+                }
+                TagRule? parent = state.Tags.FirstOrDefault(t => t.Id == cleanParent);
+                if (parent is null || !string.IsNullOrWhiteSpace(parent.ParentId))
+                {
+                    throw new InvalidOperationException("目标所属主标签无效或本身是子标签");
+                }
+                bool hasChildren = state.Tags.Any(t => string.Equals(t.ParentId, updated.Id, StringComparison.Ordinal));
+                if (hasChildren)
+                {
+                    throw new InvalidOperationException("该主标签下已有子标签，无法降级为子标签");
+                }
+            }
+
+            if (state.Tags.Any(t =>
+                t.Id != updated.Id &&
+                string.Equals(t.ParentId ?? string.Empty, cleanParent ?? string.Empty, StringComparison.Ordinal) &&
+                string.Equals(t.Name, cleanName, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException($"同级下已存在名为“{cleanName}”的标签");
+            }
+
+            existing.ParentId = cleanParent;
             existing.Name = cleanName;
             existing.TargetDir = cleanDir;
             existing.Color = updated.Color;
@@ -153,10 +236,15 @@ public sealed class DataStore
         });
     }
 
+    /// <summary>删除标签；若删除的是主标签，其下子标签将安全提升为主标签以免丢失映射。</summary>
     public void DeleteTag(string tagId)
     {
         Update(state =>
         {
+            foreach (TagRule child in state.Tags.Where(t => string.Equals(t.ParentId, tagId, StringComparison.Ordinal)))
+            {
+                child.ParentId = null;
+            }
             state.Tags.RemoveAll(t => t.Id == tagId);
             state.PendingTasks.RemoveAll(p => p.TagId == tagId);
         });

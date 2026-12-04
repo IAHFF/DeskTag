@@ -85,9 +85,9 @@ public partial class FloatingDropBar : Window
         });
         titleRow.Children.Add(new TextBlock
         {
-            Text = $"#{tag.Name}",
-            FontWeight = FontWeights.Bold,
-            FontSize = 13,
+            Text = tag.IsSubTag ? $"↳ #{tag.Name}" : $"#{tag.Name}",
+            FontWeight = tag.IsSubTag ? FontWeights.SemiBold : FontWeights.Bold,
+            FontSize = tag.IsSubTag ? 12 : 13,
             Foreground = (WpfBrush)FindResource("TextPrimaryBrush"),
         });
 
@@ -108,7 +108,7 @@ public partial class FloatingDropBar : Window
 
         var innerPadding = new Border
         {
-            Padding = new Thickness(10, 8, 10, 8),
+            Padding = tag.IsSubTag ? new Thickness(9, 6, 9, 6) : new Thickness(10, 8, 10, 8),
             Child = content,
         };
         Grid.SetColumn(innerPadding, 1);
@@ -122,9 +122,10 @@ public partial class FloatingDropBar : Window
             BorderBrush = normalBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
-            Margin = new Thickness(0, 0, 0, 7),
+            // 子标签向右缩进，清晰呈现“主标签 → 子标签”两级归属关系
+            Margin = tag.IsSubTag ? new Thickness(14, 0, 0, 6) : new Thickness(0, 0, 0, 7),
             AllowDrop = true,
-            ToolTip = $"目标位置：{tag.TargetDir}",
+            ToolTip = $"{tag.EffectiveDisplayPath}\n目标位置：{tag.TargetDir}",
             Child = grid,
         };
 

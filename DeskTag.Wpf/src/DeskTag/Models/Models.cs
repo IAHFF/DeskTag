@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DeskTag.Models;
 
 /// <summary>贴标签后的文件处理模式。</summary>
@@ -49,10 +51,12 @@ public static class FileCategoryExtensions
     };
 }
 
-/// <summary>标签及其绑定的文件系统目标路径。</summary>
+/// <summary>标签及其绑定的文件系统目标路径，支持主标签与子标签两级层级。</summary>
 public sealed class TagRule
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    /// <summary>所属主标签 ID；为空或 null 表示主标签，非空表示子标签。</summary>
+    public string? ParentId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string TargetDir { get; set; } = string.Empty;
     public string Color { get; set; } = "#2563EB";
@@ -61,6 +65,17 @@ public sealed class TagRule
     public int SortOrder { get; set; }
     public string CreatedAt { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
+    [JsonIgnore]
+    public bool IsSubTag => !string.IsNullOrWhiteSpace(ParentId);
+
+    /// <summary>运行时由 DataStore 填充的层级展示名（如“#工作文档”或“#工作文档 / 项目A”）。</summary>
+    [JsonIgnore]
+    public string DisplayPath { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string EffectiveDisplayPath => string.IsNullOrWhiteSpace(DisplayPath) ? $"#{Name}" : DisplayPath;
+
+    [JsonIgnore]
     public string ModeDisplay => MoveMode == MoveMode.MoveAndShortcut ? "留快捷方式" : "直接移动";
 }
 
@@ -135,4 +150,24 @@ public sealed class DesktopItem
         }
         return idx == 0 ? $"{size:0} {units[idx]}" : $"{size:0.0} {units[idx]}";
     }
+}
+
+/// <summary>全局标签检索结果条目（聚合真实磁盘目录文件与归档历史索引）。</summary>
+public sealed class GlobalSearchItem
+{
+    public string Name { get; set; } = string.Empty;
+    public string FullPath { get; set; } = string.Empty;
+    public string ParentDir { get; set; } = string.Empty;
+    public bool IsDir { get; set; }
+    public FileCategory Category { get; set; } = FileCategory.Other;
+    public long SizeBytes { get; set; }
+    public DateTime ModifiedTime { get; set; }
+    public string TagId { get; set; } = string.Empty;
+    public string TagDisplayPath { get; set; } = string.Empty;
+    public string TagColor { get; set; } = "#2563EB";
+
+    public string DisplayName => (IsDir ? "📁 " : "📄 ") + Name;
+    public string CategoryDisplay => Category.ToDisplayName();
+    public string SizeDisplay => DesktopItem.FormatSize(SizeBytes, IsDir);
+    public string ModifiedDisplay => ModifiedTime.ToString("yyyy-MM-dd HH:mm");
 }

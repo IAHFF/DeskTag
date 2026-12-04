@@ -10,8 +10,18 @@
         Background="{StaticResource BgCanvasBrush}"
         FontFamily="Microsoft YaHei UI, Segoe UI">
     <StackPanel Margin="22,18,22,18">
+        <TextBlock Text="所属主标签（可选，不选则为主标签）" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,6"/>
+        <ComboBox x:Name="ParentTagCombo"
+                  Height="34"
+                  Margin="0,0,0,14"
+                  VerticalContentAlignment="Center"
+                  SelectionChanged="ParentTagCombo_SelectionChanged"/>
+
         <TextBlock Text="标签名称" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,6"/>
-        <TextBox x:Name="NameTextBox" Style="{StaticResource FluentTextBox}" Margin="0,0,0,14"/>
+        <TextBox x:Name="NameTextBox"
+                 Style="{StaticResource FluentTextBox}"
+                 Margin="0,0,0,14"
+                 TextChanged="NameTextBox_TextChanged"/>
 
         <TextBlock Text="绑定的目标文件系统位置" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,6"/>
         <Grid Margin="0,0,0,14">

@@ -13,6 +13,11 @@ namespace DeskTag.Views;
 
 public partial class TagEditDialog : Window
 {
+    private sealed record ParentOption(string? Id, string Label, string TargetDir, string Color)
+    {
+        public override string ToString() => Label;
+    }
+
     private static readonly (string Name, string Hex)[] PresetColors =
     {
         ("经典蓝", "#2563EB"),
@@ -28,21 +33,39 @@ public partial class TagEditDialog : Window
     private readonly TagRule? _existing;
     private readonly Dictionary<string, WpfButton> _colorButtons = new(StringComparer.OrdinalIgnoreCase);
     private string _selectedColor = "#2563EB";
+    private bool _dirManuallyEdited;
+    private bool _initializing = true;
 
     public TagRule ResultTag { get; private set; } = new();
 
-    public TagEditDialog(TagRule? existing = null)
+    /// <summary>
+    /// 构造新建/编辑标签对话框。
+    /// </summary>
+    /// <param name="rootTags">当前所有主标签列表，用于选择所属主标签。</param>
+    /// <param name="existing">编辑模式传入现有标签，新建模式传 null。</param>
+    /// <param name="defaultParentId">若从主标签“+ 子标签”入口打开，自动预选该主标签。</param>
+    /// <param name="hasChildren">编辑中的主标签是否已有子标签（若有则禁止降级为子标签）。</param>
+    public TagEditDialog(
+        IReadOnlyList<TagRule> rootTags,
+        TagRule? existing = null,
+        string? defaultParentId = null,
+        bool hasChildren = false)
     {
         InitializeComponent();
         _existing = existing;
-        Title = existing is null ? "新建标签" : $"编辑标签 - #{existing.Name}";
+        Title = existing is null
+            ? (string.IsNullOrWhiteSpace(defaultParentId) ? "新建标签" : "新建子标签")
+            : $"编辑标签 - {existing.EffectiveDisplayPath}";
 
         BuildColorPalette();
+        BuildParentOptions(rootTags, existing?.Id);
 
         if (existing is not null)
         {
+            _dirManuallyEdited = true;
             NameTextBox.Text = existing.Name;
             DirTextBox.Text = existing.TargetDir;
+            SelectParentById(existing.ParentId);
             SelectColor(existing.Color);
             MoveModeCombo.SelectedIndex = existing.MoveMode == MoveMode.MoveAndShortcut ? 1 : 0;
             ConflictCombo.SelectedIndex = existing.ConflictPolicy switch
@@ -51,15 +74,93 @@ public partial class TagEditDialog : Window
                 ConflictPolicy.Overwrite => 2,
                 _ => 0,
             };
+
+            if (hasChildren)
+            {
+                ParentTagCombo.IsEnabled = false;
+                ParentTagCombo.ToolTip = "该主标签下已有子标签，无法降级为子标签";
+            }
         }
         else
         {
-            SelectColor(PresetColors[0].Hex);
+            SelectParentById(defaultParentId);
+            // 若新建子标签，默认继承主标签颜色，视觉更统一
+            if (ParentTagCombo.SelectedItem is ParentOption opt && opt.Id is not null)
+            {
+                SelectColor(opt.Color);
+            }
+            else
+            {
+                SelectColor(PresetColors[0].Hex);
+            }
             MoveModeCombo.SelectedIndex = 0;
             ConflictCombo.SelectedIndex = 0;
         }
 
+        _initializing = false;
+        TryAutoFillChildDir();
         Loaded += (_, _) => NameTextBox.Focus();
+    }
+
+    private void BuildParentOptions(IReadOnlyList<TagRule> rootTags, string? excludeTagId)
+    {
+        var options = new List<ParentOption>
+        {
+            new(null, "无（作为主标签）", string.Empty, PresetColors[0].Hex),
+        };
+        foreach (TagRule root in rootTags)
+        {
+            if (!string.IsNullOrEmpty(excludeTagId) && string.Equals(root.Id, excludeTagId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            options.Add(new ParentOption(root.Id, $"#{root.Name}（主标签）", root.TargetDir, root.Color));
+        }
+        ParentTagCombo.ItemsSource = options;
+        ParentTagCombo.SelectedIndex = 0;
+    }
+
+    private void SelectParentById(string? parentId)
+    {
+        if (ParentTagCombo.ItemsSource is not List<ParentOption> options) return;
+        int idx = options.FindIndex(o => string.Equals(o.Id ?? string.Empty, parentId ?? string.Empty, StringComparison.Ordinal));
+        ParentTagCombo.SelectedIndex = idx >= 0 ? idx : 0;
+    }
+
+    private void ParentTagCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing) return;
+        if (ParentTagCombo.SelectedItem is ParentOption opt && opt.Id is not null && _existing is null)
+        {
+            SelectColor(opt.Color);
+        }
+        TryAutoFillChildDir();
+    }
+
+    private void NameTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_initializing) return;
+        TryAutoFillChildDir();
+    }
+
+    /// <summary>新建子标签时，若用户尚未手动浏览路径，自动推荐“主标签路径\子标签名”。</summary>
+    private void TryAutoFillChildDir()
+    {
+        if (_dirManuallyEdited) return;
+        if (ParentTagCombo.SelectedItem is not ParentOption opt || opt.Id is null || string.IsNullOrWhiteSpace(opt.TargetDir))
+        {
+            return;
+        }
+        string childName = NameTextBox.Text.Trim();
+        DirTextBox.Text = string.IsNullOrEmpty(childName)
+            ? opt.TargetDir
+            : Path.Combine(opt.TargetDir, SanitizeFolderName(childName));
+    }
+
+    private static string SanitizeFolderName(string name)
+    {
+        char[] invalid = Path.GetInvalidFileNameChars();
+        return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
     }
 
     private void BuildColorPalette()
@@ -116,6 +217,7 @@ public partial class TagEditDialog : Window
         }
         if (dlg.ShowDialog() == WinForms.DialogResult.OK)
         {
+            _dirManuallyEdited = true;
             DirTextBox.Text = dlg.SelectedPath;
         }
     }
@@ -136,6 +238,7 @@ public partial class TagEditDialog : Window
             return;
         }
 
+        string? parentId = (ParentTagCombo.SelectedItem as ParentOption)?.Id;
         MoveMode mode = MoveModeCombo.SelectedIndex == 1 ? MoveMode.MoveAndShortcut : MoveMode.Move;
         ConflictPolicy policy = ConflictCombo.SelectedIndex switch
         {
@@ -147,6 +250,7 @@ public partial class TagEditDialog : Window
         ResultTag = new TagRule
         {
             Id = _existing?.Id ?? Guid.NewGuid().ToString("N"),
+            ParentId = parentId,
             Name = name,
             TargetDir = Path.GetFullPath(dir),
             Color = _selectedColor,

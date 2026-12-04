@@ -40,6 +40,7 @@ public partial class QuickTagDialog : Window
             ? _allTags
             : _allTags.Where(t =>
                 t.Name.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+                t.EffectiveDisplayPath.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
                 t.TargetDir.Contains(kw, StringComparison.OrdinalIgnoreCase)).ToList();
 
         TagListBox.ItemsSource = filtered;

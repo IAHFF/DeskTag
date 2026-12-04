@@ -74,7 +74,8 @@
                         Grid.Column="1"
                         Margin="16,14,16,10"
                         Style="{StaticResource FluentTabControl}"
-                        ItemContainerStyle="{StaticResource FluentTabItem}">
+                        ItemContainerStyle="{StaticResource FluentTabItem}"
+                        SelectionChanged="MainTabs_SelectionChanged">
 
                 <!-- Tab 1: 桌面收件箱 -->
                 <TabItem Header="桌面收件箱">
@@ -149,7 +150,96 @@
                     </Grid>
                 </TabItem>
 
-                <!-- Tab 2: 归档历史与撤销 -->
+                <!-- Tab 2: 全局标签检索 -->
+                <TabItem x:Name="GlobalSearchTabItem" Header="全局标签检索">
+                    <Grid Margin="0,12,0,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- 检索筛选顶栏 -->
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220"/>
+                                <ColumnDefinition Width="140"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <ComboBox x:Name="GlobalTagFilterCombo"
+                                      Height="34"
+                                      Margin="0,0,8,0"
+                                      VerticalContentAlignment="Center"
+                                      SelectionChanged="GlobalSearchFilter_Changed"/>
+
+                            <ComboBox x:Name="GlobalCategoryCombo"
+                                      Grid.Column="1"
+                                      Height="34"
+                                      Margin="0,0,8,0"
+                                      VerticalContentAlignment="Center"
+                                      SelectionChanged="GlobalSearchFilter_Changed"/>
+
+                            <TextBox x:Name="GlobalSearchBox"
+                                     Grid.Column="2"
+                                     Style="{StaticResource FluentTextBox}"
+                                     Margin="0,0,8,0"
+                                     ToolTip="输入文件名、标签名或路径关键词进行跨盘符全局检索"
+                                     TextChanged="GlobalSearchBox_TextChanged"/>
+
+                            <Button Grid.Column="3"
+                                    Content="刷新检索"
+                                    Style="{StaticResource PrimaryButton}"
+                                    Click="RefreshGlobalSearch_Click"/>
+                        </Grid>
+
+                        <!-- 全局检索结果表格 -->
+                        <DataGrid x:Name="GlobalSearchGrid"
+                                  Grid.Row="1"
+                                  Style="{StaticResource FluentDataGrid}"
+                                  MouseDoubleClick="GlobalSearchGrid_MouseDoubleClick">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="210"/>
+                                <DataGridTextColumn Header="所属标签" Binding="{Binding TagDisplayPath}" Width="145"/>
+                                <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="85"/>
+                                <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="80"/>
+                                <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="130"/>
+                                <DataGridTextColumn Header="所在目录" Binding="{Binding ParentDir}" Width="*"/>
+                                <DataGridTemplateColumn Header="操作" Width="130">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Content="打开"
+                                                        Style="{StaticResource FluentButton}"
+                                                        Padding="8,2"
+                                                        FontSize="12"
+                                                        Margin="0,0,6,0"
+                                                        Tag="{Binding FullPath}"
+                                                        Click="GlobalOpenItem_Click"/>
+                                                <Button Content="定位"
+                                                        Style="{StaticResource FluentButton}"
+                                                        Padding="8,2"
+                                                        FontSize="12"
+                                                        Tag="{Binding FullPath}"
+                                                        Click="GlobalLocateItem_Click"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <TextBlock x:Name="GlobalSearchSummaryText"
+                                   Grid.Row="2"
+                                   Text="选择主标签时会自动聚合其下所有子标签的归档文件；双击条目直接打开，点击「定位」打开所在文件夹。"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Margin="0,8,0,0"/>
+                    </Grid>
+                </TabItem>
+
+                <!-- Tab 3: 归档历史与撤销 -->
                 <TabItem Header="归档历史与撤销">
                     <Grid Margin="0,12,0,0">
                         <Grid.RowDefinitions>

@@ -26,8 +26,19 @@ namespace DeskTag.Views;
 
 public partial class MainWindow : Window
 {
+    private sealed record TagFilterOption(string? TagId, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed record CategoryFilterOption(FileCategory Category, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
     private readonly DataStore _store;
     private readonly FileMoverService _mover;
+    private readonly GlobalSearchService _searchService;
     private readonly string _desktopDir;
     private readonly FloatingDropBar _dropBar;
     private readonly Dictionary<FileCategory, ToggleButton> _categoryButtons = new();
@@ -41,12 +52,14 @@ public partial class MainWindow : Window
     private FileCategory _selectedCategory = FileCategory.All;
     private WpfPoint _dragStartPoint;
     private bool _reallyQuit;
+    private bool _updatingSearchFilters;
 
     public MainWindow(DataStore store, FileMoverService mover, string? desktopDir = null)
     {
         InitializeComponent();
         _store = store;
         _mover = mover;
+        _searchService = new GlobalSearchService(store);
         _desktopDir = desktopDir ?? ShellIntegration.GetDesktopDirectory();
 
         _dropBar = new FloatingDropBar();
@@ -65,6 +78,7 @@ public partial class MainWindow : Window
         _pendingTimer.Start();
 
         BuildCategoryPills();
+        BuildGlobalCategoryFilter();
         InitDesktopWatcher();
         InitTrayIcon();
         LoadSettingsUi();
@@ -96,6 +110,16 @@ public partial class MainWindow : Window
             _categoryButtons[cat] = pill;
             CategoryFilterPanel.Children.Add(pill);
         }
+    }
+
+    private void BuildGlobalCategoryFilter()
+    {
+        _updatingSearchFilters = true;
+        GlobalCategoryCombo.ItemsSource = Enum.GetValues<FileCategory>()
+            .Select(c => new CategoryFilterOption(c, c == FileCategory.All ? "全部类型" : c.ToDisplayName()))
+            .ToList();
+        GlobalCategoryCombo.SelectedIndex = 0;
+        _updatingSearchFilters = false;
     }
 
     private void InitDesktopWatcher()
@@ -178,6 +202,7 @@ public partial class MainWindow : Window
     {
         RefreshTags();
         RefreshDesktop();
+        RefreshGlobalSearch();
         RefreshHistory();
         RefreshPending();
     }
@@ -186,6 +211,7 @@ public partial class MainWindow : Window
     {
         List<TagRule> tags = _store.ListTags();
         _dropBar.SetTags(tags);
+        RefreshGlobalTagFilter(tags);
 
         SidebarTagsPanel.Children.Clear();
         if (tags.Count == 0)
@@ -207,6 +233,43 @@ public partial class MainWindow : Window
         }
     }
 
+    private void RefreshGlobalTagFilter(List<TagRule> tags)
+    {
+        string? prevSelectedId = (GlobalTagFilterCombo.SelectedItem as TagFilterOption)?.TagId;
+        var options = new List<TagFilterOption>
+        {
+            new(null, "全部标签（跨盘符全局检索）"),
+        };
+
+        foreach (TagRule tag in tags)
+        {
+            string label = tag.IsSubTag
+                ? $"    ↳ {tag.EffectiveDisplayPath}"
+                : $"{tag.EffectiveDisplayPath}（含子标签）";
+            options.Add(new TagFilterOption(tag.Id, label));
+        }
+
+        _updatingSearchFilters = true;
+        GlobalTagFilterCombo.ItemsSource = options;
+        int matchIdx = prevSelectedId is null
+            ? 0
+            : options.FindIndex(o => string.Equals(o.TagId, prevSelectedId, StringComparison.Ordinal));
+        GlobalTagFilterCombo.SelectedIndex = matchIdx >= 0 ? matchIdx : 0;
+        _updatingSearchFilters = false;
+    }
+
+    private void RefreshGlobalSearch()
+    {
+        string? tagId = (GlobalTagFilterCombo.SelectedItem as TagFilterOption)?.TagId;
+        FileCategory cat = (GlobalCategoryCombo.SelectedItem as CategoryFilterOption)?.Category ?? FileCategory.All;
+        string kw = GlobalSearchBox.Text.Trim();
+
+        List<GlobalSearchItem> results = _searchService.Search(tagId, kw, cat);
+        GlobalSearchGrid.ItemsSource = results;
+        GlobalSearchSummaryText.Text =
+            $"共找到 {results.Count} 项（选择主标签会自动聚合其下所有子标签）；双击条目直接打开，点击「定位」打开所在目录。";
+    }
+
     private UIElement CreateSidebarTagItem(TagRule tag)
     {
         WpfColor accentColor = ParseColorOrDefault(tag.Color);
@@ -215,22 +278,26 @@ public partial class MainWindow : Window
         var dragBg = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#EFF6FF"));
         var normalBorder = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#E2E8F0"));
 
-        var wrapper = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        // 子标签向右缩进，直观区分主标签与子标签层级
+        var wrapper = new StackPanel
+        {
+            Margin = tag.IsSubTag ? new Thickness(16, 0, 0, 8) : new Thickness(0, 0, 0, 10),
+        };
 
         var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
         titleRow.Children.Add(new System.Windows.Shapes.Ellipse
         {
-            Width = 9,
-            Height = 9,
+            Width = tag.IsSubTag ? 8 : 9,
+            Height = tag.IsSubTag ? 8 : 9,
             Fill = accentBrush,
             Margin = new Thickness(0, 0, 7, 0),
             VerticalAlignment = VerticalAlignment.Center,
         });
         titleRow.Children.Add(new TextBlock
         {
-            Text = $"#{tag.Name}",
-            FontWeight = FontWeights.Bold,
-            FontSize = 13,
+            Text = tag.IsSubTag ? $"↳ #{tag.Name}" : $"#{tag.Name}",
+            FontWeight = tag.IsSubTag ? FontWeights.SemiBold : FontWeights.Bold,
+            FontSize = tag.IsSubTag ? 12.5 : 13,
             Foreground = (WpfBrush)FindResource("TextPrimaryBrush"),
         });
 
@@ -338,9 +405,10 @@ public partial class MainWindow : Window
 
         wrapper.Children.Add(card);
 
-        // 卡片下方轻量操作条
+        // 卡片下方轻量操作条（主标签额外提供“+子标签”入口）
         var opRow = new Grid { Margin = new Thickness(4, 4, 2, 0) };
         opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -354,12 +422,20 @@ public partial class MainWindow : Window
         };
         opRow.Children.Add(modeText);
 
+        if (!tag.IsSubTag)
+        {
+            var addSubBtn = MakeMiniActionButton("+子", () => AddSubTag(tag));
+            addSubBtn.ToolTip = $"在 #{tag.Name} 下新建子标签";
+            Grid.SetColumn(addSubBtn, 1);
+            opRow.Children.Add(addSubBtn);
+        }
+
         var openBtn = MakeMiniActionButton("打开", () => ShellIntegration.OpenInExplorer(tag.TargetDir));
-        Grid.SetColumn(openBtn, 1);
+        Grid.SetColumn(openBtn, 2);
         opRow.Children.Add(openBtn);
 
         var editBtn = MakeMiniActionButton("编辑", () => EditTag(tag));
-        Grid.SetColumn(editBtn, 2);
+        Grid.SetColumn(editBtn, 3);
         opRow.Children.Add(editBtn);
 
         var delBtn = new WpfButton
@@ -371,7 +447,7 @@ public partial class MainWindow : Window
             Margin = new Thickness(4, 0, 0, 0),
         };
         delBtn.Click += (_, _) => DeleteTag(tag);
-        Grid.SetColumn(delBtn, 3);
+        Grid.SetColumn(delBtn, 4);
         opRow.Children.Add(delBtn);
 
         wrapper.Children.Add(opRow);
@@ -482,6 +558,7 @@ public partial class MainWindow : Window
         _dropBar.ShowFeedback(msg);
 
         RefreshDesktop();
+        RefreshGlobalSearch();
         RefreshHistory();
         RefreshPending();
 
@@ -542,7 +619,8 @@ public partial class MainWindow : Window
         {
             foreach (TagRule tag in tags)
             {
-                var item = new MenuItem { Header = $"#{tag.Name}  →  {tag.TargetDir}" };
+                string prefix = tag.IsSubTag ? "    ↳ " : string.Empty;
+                var item = new MenuItem { Header = $"{prefix}{tag.EffectiveDisplayPath}  →  {tag.TargetDir}" };
                 item.Click += (_, _) => ExecuteMove(paths, tag);
                 tagParent.Items.Add(item);
             }
@@ -561,14 +639,25 @@ public partial class MainWindow : Window
 
     private void AddTag_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new TagEditDialog { Owner = this };
+        OpenCreateTagDialog(defaultParentId: null);
+    }
+
+    private void AddSubTag(TagRule parentTag)
+    {
+        OpenCreateTagDialog(defaultParentId: parentTag.Id);
+    }
+
+    private void OpenCreateTagDialog(string? defaultParentId)
+    {
+        var dlg = new TagEditDialog(_store.ListRootTags(), existing: null, defaultParentId: defaultParentId) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
             TagRule r = dlg.ResultTag;
             try
             {
-                _store.AddTag(r.Name, r.TargetDir, r.Color, r.MoveMode, r.ConflictPolicy);
+                _store.AddTag(r.Name, r.TargetDir, r.Color, r.MoveMode, r.ConflictPolicy, r.ParentId);
                 RefreshTags();
+                RefreshGlobalSearch();
                 StatusBarText.Text = $"已创建标签 #{r.Name} → {r.TargetDir}";
             }
             catch (Exception ex)
@@ -580,13 +669,15 @@ public partial class MainWindow : Window
 
     private void EditTag(TagRule tag)
     {
-        var dlg = new TagEditDialog(tag) { Owner = this };
+        bool hasChildren = !tag.IsSubTag && _store.ListChildTags(tag.Id).Count > 0;
+        var dlg = new TagEditDialog(_store.ListRootTags(), existing: tag, hasChildren: hasChildren) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
             try
             {
                 _store.UpdateTag(dlg.ResultTag);
                 RefreshTags();
+                RefreshGlobalSearch();
                 StatusBarText.Text = $"已更新标签 #{dlg.ResultTag.Name}";
             }
             catch (Exception ex)
@@ -598,9 +689,14 @@ public partial class MainWindow : Window
 
     private void DeleteTag(TagRule tag)
     {
+        int childCount = tag.IsSubTag ? 0 : _store.ListChildTags(tag.Id).Count;
+        string extra = childCount > 0
+            ? $"\n（该主标签下的 {childCount} 个子标签将自动提升为主标签，不会删除任何已归档文件）"
+            : "\n（仅删除标签配置，不会删除目标目录里已归档的文件）";
+
         MessageBoxResult confirm = WpfMessageBox.Show(
             this,
-            $"确定要删除标签“#{tag.Name}”吗？\n（仅删除标签配置，不会删除目标目录里已归档的文件）",
+            $"确定要删除标签“{tag.EffectiveDisplayPath}”吗？{extra}",
             "确认删除标签",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -609,7 +705,54 @@ public partial class MainWindow : Window
         {
             _store.DeleteTag(tag.Id);
             RefreshTags();
+            RefreshGlobalSearch();
             RefreshPending();
+        }
+    }
+
+    private void MainTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.Source == MainTabs && MainTabs.SelectedItem == GlobalSearchTabItem)
+        {
+            RefreshGlobalSearch();
+        }
+    }
+
+    private void GlobalSearchFilter_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingSearchFilters) return;
+        RefreshGlobalSearch();
+    }
+
+    private void GlobalSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_updatingSearchFilters) return;
+        RefreshGlobalSearch();
+    }
+
+    private void RefreshGlobalSearch_Click(object sender, RoutedEventArgs e) => RefreshGlobalSearch();
+
+    private void GlobalSearchGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (GlobalSearchGrid.SelectedItem is GlobalSearchItem item)
+        {
+            ShellIntegration.OpenInExplorer(item.FullPath);
+        }
+    }
+
+    private void GlobalOpenItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is WpfButton btn && btn.Tag is string fullPath)
+        {
+            ShellIntegration.OpenInExplorer(fullPath);
+        }
+    }
+
+    private void GlobalLocateItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is WpfButton btn && btn.Tag is string fullPath)
+        {
+            ShellIntegration.OpenInExplorer(fullPath, selectItem: true);
         }
     }
 
@@ -679,6 +822,7 @@ public partial class MainWindow : Window
     {
         List<MoveResult> results = _mover.ProcessPendingTasks();
         RefreshDesktop();
+        RefreshGlobalSearch();
         RefreshHistory();
         RefreshPending();
         int okCnt = results.Count(r => r.Ok);

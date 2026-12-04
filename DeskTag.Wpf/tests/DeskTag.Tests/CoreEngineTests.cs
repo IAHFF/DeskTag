@@ -168,4 +168,77 @@ public sealed class CoreEngineTests : IDisposable
         Assert.Empty(_store.Load().PendingTasks);
         Assert.True(File.Exists(Path.Combine(targetDir, "报销单.xlsx")));
     }
+
+    [Fact]
+    public void ParentAndChildTags_HierarchyOrderAndSafetyRules()
+    {
+        TagRule work = _store.AddTag("工作", Path.Combine(_archive, "Work"));
+        TagRule study = _store.AddTag("学习", Path.Combine(_archive, "Study"));
+        TagRule projA = _store.AddTag("项目A", Path.Combine(_archive, "Work", "ProjA"), parentId: work.Id);
+        // 不同主标签下允许同名子标签
+        TagRule studyProjA = _store.AddTag("项目A", Path.Combine(_archive, "Study", "ProjA"), parentId: study.Id);
+
+        // 禁止在子标签下继续创建第三级子标签
+        Assert.Throws<InvalidOperationException>(() =>
+            _store.AddTag("孙标签", Path.Combine(_archive, "Work", "ProjA", "Sub"), parentId: projA.Id));
+
+        // 层级输出应按主标签紧跟其子标签排列，并带完整 DisplayPath
+        List<TagRule> ordered = _store.ListTags();
+        Assert.Equal(new[] { "#工作", "#工作 / 项目A", "#学习", "#学习 / 项目A" },
+            ordered.Select(t => t.EffectiveDisplayPath).ToArray());
+
+        // 删除主标签后，其下子标签安全提升为主标签而非丢失
+        _store.DeleteTag(work.Id);
+        TagRule? promoted = _store.GetTag(projA.Id);
+        Assert.NotNull(promoted);
+        Assert.False(promoted!.IsSubTag);
+        Assert.Equal("#项目A", promoted.EffectiveDisplayPath);
+        Assert.NotNull(_store.GetTag(studyProjA.Id));
+    }
+
+    [Fact]
+    public void GlobalSearch_AggregatesParentAndChildTagsAcrossDirectories()
+    {
+        string workDir = Path.Combine(_archive, "Work");
+        string projDir = Path.Combine(workDir, "ProjA");
+        string otherDir = Path.Combine(_archive, "Finance");
+
+        TagRule work = _store.AddTag("工作", workDir);
+        TagRule proj = _store.AddTag("项目A", projDir, parentId: work.Id);
+        TagRule finance = _store.AddTag("财务", otherDir);
+
+        // 分别向主标签、子标签和其他标签归档文件
+        string f1 = Path.Combine(_desktop, "计划.docx");
+        string f2 = Path.Combine(_desktop, "设计图.png");
+        string f3 = Path.Combine(_desktop, "发票.pdf");
+        File.WriteAllText(f1, "plan");
+        File.WriteAllBytes(f2, new byte[] { 1, 2 });
+        File.WriteAllText(f3, "invoice");
+
+        Assert.True(_mover.MoveItem(f1, work).Ok);
+        Assert.True(_mover.MoveItem(f2, proj).Ok);
+        Assert.True(_mover.MoveItem(f3, finance).Ok);
+
+        var search = new GlobalSearchService(_store);
+
+        // 1. 检索全部标签：应找到 3 个文件（且 ProjA 目录本身不被重复列为普通文件夹）
+        List<GlobalSearchItem> all = search.Search();
+        Assert.Equal(3, all.Count);
+
+        // 2. 检索主标签 #工作：应自动聚合 #工作 和 #工作 / 项目A 下的 2 个文件
+        List<GlobalSearchItem> workItems = search.Search(tagId: work.Id);
+        Assert.Equal(2, workItems.Count);
+        Assert.Contains(workItems, i => i.Name == "计划.docx" && i.TagDisplayPath == "#工作");
+        Assert.Contains(workItems, i => i.Name == "设计图.png" && i.TagDisplayPath == "#工作 / 项目A");
+
+        // 3. 精准检索子标签 #工作 / 项目A + 图片分类
+        List<GlobalSearchItem> projImgs = search.Search(tagId: proj.Id, category: FileCategory.Image);
+        Assert.Single(projImgs);
+        Assert.Equal("设计图.png", projImgs[0].Name);
+
+        // 4. 关键词跨标签检索
+        List<GlobalSearchItem> kwRes = search.Search(keyword: "发票");
+        Assert.Single(kwRes);
+        Assert.Equal("#财务", kwRes[0].TagDisplayPath);
+    }
 }

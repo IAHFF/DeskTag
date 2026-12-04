@@ -142,10 +142,11 @@ public sealed class FileMoverService
             }
         }
 
+        string tagLabel = tag.EffectiveDisplayPath.TrimStart('#');
         var record = new MoveRecord
         {
             TagId = tag.Id,
-            TagName = tag.Name,
+            TagName = tagLabel,
             ItemName = name,
             IsDir = isDir,
             SourcePath = src,
