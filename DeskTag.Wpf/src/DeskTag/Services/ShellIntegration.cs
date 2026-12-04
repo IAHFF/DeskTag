@@ -1,0 +1,158 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+
+namespace DeskTag.Services;
+
+/// <summary>Windows Shell 集成：真实桌面路径、.lnk 快捷方式、资源管理器定位与 HKCU 右键菜单注册。</summary>
+public static class ShellIntegration
+{
+    private const string ContextMenuKeyName = "DeskTagArchive";
+    private const string ContextMenuLabel = "DeskTag：贴标签并归档...";
+    private static readonly string[] ContextMenuRoots =
+    {
+        @"Software\Classes\*\shell",
+        @"Software\Classes\Directory\shell",
+    };
+
+    /// <summary>获取当前用户真实桌面路径（自动兼容 OneDrive 重定向或自定义位置）。</summary>
+    public static string GetDesktopDirectory()
+    {
+        string path = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+        {
+            return path;
+        }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
+    }
+
+    /// <summary>使用 WScript.Shell COM 创建标准 Windows .lnk 快捷方式，并安全释放 COM 引用。</summary>
+    public static string CreateShortcut(string targetPath, string shortcutPath)
+    {
+        string fullTarget = Path.GetFullPath(targetPath);
+        string lnkPath = shortcutPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+            ? shortcutPath
+            : shortcutPath + ".lnk";
+
+        Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+        if (shellType is null)
+        {
+            throw new InvalidOperationException("当前系统不支持 WScript.Shell");
+        }
+
+        object? shell = null;
+        object? shortcut = null;
+        try
+        {
+            shell = Activator.CreateInstance(shellType)!;
+            dynamic dynShell = shell;
+            shortcut = dynShell.CreateShortcut(lnkPath);
+            dynamic dynShortcut = shortcut;
+            dynShortcut.TargetPath = fullTarget;
+            dynShortcut.WorkingDirectory = Directory.Exists(fullTarget)
+                ? fullTarget
+                : (Path.GetDirectoryName(fullTarget) ?? string.Empty);
+            dynShortcut.Description = $"DeskTag 归档快捷方式 -> {fullTarget}";
+            dynShortcut.Save();
+        }
+        finally
+        {
+            if (shortcut is not null && Marshal.IsComObject(shortcut))
+            {
+                Marshal.FinalReleaseComObject(shortcut);
+            }
+            if (shell is not null && Marshal.IsComObject(shell))
+            {
+                Marshal.FinalReleaseComObject(shell);
+            }
+        }
+
+        return lnkPath;
+    }
+
+    /// <summary>在资源管理器中打开目录或高亮选中指定文件。</summary>
+    public static void OpenInExplorer(string path, bool selectItem = false)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (!File.Exists(path) && !Directory.Exists(path)) return;
+        try
+        {
+            if (selectItem)
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+        }
+        catch
+        {
+            // 忽略用户取消或无默认关联程序异常
+        }
+    }
+
+    public static bool IsContextMenuRegistered()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey($@"{ContextMenuRoots[0]}\{ContextMenuKeyName}");
+            return key is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>向 HKCU 注册文件与文件夹右键菜单（免管理员权限）。</summary>
+    public static (bool Ok, string Message) RegisterContextMenu()
+    {
+        string exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            return (false, "无法获取当前可执行文件路径");
+        }
+
+        string command = $"\"{exePath}\" --tag-files \"%1\"";
+        try
+        {
+            foreach (string root in ContextMenuRoots)
+            {
+                string basePath = $@"{root}\{ContextMenuKeyName}";
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(basePath))
+                {
+                    key.SetValue(string.Empty, ContextMenuLabel, RegistryValueKind.String);
+                    key.SetValue("Icon", "shell32.dll,-16763", RegistryValueKind.String);
+                }
+                using (RegistryKey cmdKey = Registry.CurrentUser.CreateSubKey($@"{basePath}\command"))
+                {
+                    cmdKey.SetValue(string.Empty, command, RegistryValueKind.String);
+                }
+            }
+            return (true, "已成功注册 Windows 右键菜单（支持文件与文件夹，立即生效）");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"注册右键菜单失败：{ex.Message}");
+        }
+    }
+
+    public static (bool Ok, string Message) UnregisterContextMenu()
+    {
+        try
+        {
+            foreach (string root in ContextMenuRoots)
+            {
+                string basePath = $@"{root}\{ContextMenuKeyName}";
+                Registry.CurrentUser.DeleteSubKeyTree(basePath, throwOnMissingSubKey: false);
+            }
+            return (true, "已移除 Windows 右键菜单");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"移除右键菜单失败：{ex.Message}");
+        }
+    }
+}

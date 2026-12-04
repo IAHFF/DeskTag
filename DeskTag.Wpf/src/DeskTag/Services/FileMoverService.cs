@@ -1,0 +1,370 @@
+using System.IO;
+using DeskTag.Models;
+
+namespace DeskTag.Services;
+
+public sealed class MoveResult
+{
+    public string SourcePath { get; init; } = string.Empty;
+    public bool Ok { get; init; }
+    public bool Queued { get; init; }
+    public bool Skipped { get; init; }
+    public string Message { get; init; } = string.Empty;
+    public MoveRecord? Record { get; init; }
+}
+
+public sealed class BatchMoveSummary
+{
+    public List<MoveResult> Succeeded { get; } = new();
+    public List<MoveResult> Queued { get; } = new();
+    public List<MoveResult> Skipped { get; } = new();
+    public List<MoveResult> Failed { get; } = new();
+}
+
+/// <summary>
+/// 核心文件归档引擎：支持跨盘文件/文件夹移动、重名冲突处理、防移入自身、
+/// 可选桌面保留 .lnk 快捷方式、文件被占用时自动入队重试，以及一键撤销。
+/// </summary>
+public sealed class FileMoverService
+{
+    private readonly DataStore _store;
+    // 允许测试注入移动委托以模拟文件被占用异常
+    private readonly Action<string, string, bool> _moveAction;
+
+    public FileMoverService(DataStore store, Action<string, string, bool>? customMoveAction = null)
+    {
+        _store = store;
+        _moveAction = customMoveAction ?? MoveFileOrDirectorySafe;
+    }
+
+    public MoveResult MoveItem(string sourcePath, TagRule tag, bool fromQueue = false)
+    {
+        string src = Path.GetFullPath(sourcePath);
+        bool isDir = Directory.Exists(src);
+        bool isFile = !isDir && File.Exists(src);
+
+        if (!isDir && !isFile)
+        {
+            return new MoveResult { SourcePath = src, Skipped = true, Message = $"源文件不存在：{Path.GetFileName(src)}" };
+        }
+
+        string name = Path.GetFileName(src);
+        if (DesktopClassifier.ShouldIgnoreEntry(name, src))
+        {
+            return new MoveResult { SourcePath = src, Skipped = true, Message = $"已跳过系统或临时文件：{name}" };
+        }
+
+        string targetDir = Path.GetFullPath(tag.TargetDir);
+        try
+        {
+            Directory.CreateDirectory(targetDir);
+        }
+        catch (Exception ex)
+        {
+            return new MoveResult { SourcePath = src, Message = $"无法创建目标目录 {targetDir}：{ex.Message}" };
+        }
+
+        // 防止把文件夹移动到自身或其子目录导致递归异常
+        if (isDir && IsSameOrSubPath(targetDir, src))
+        {
+            return new MoveResult { SourcePath = src, Skipped = true, Message = $"不能将文件夹“{name}”移动到其自身内部" };
+        }
+
+        string srcParent = Path.GetDirectoryName(src) ?? string.Empty;
+        if (string.Equals(Path.GetFullPath(srcParent).TrimEnd('\\'), targetDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+        {
+            return new MoveResult { SourcePath = src, Skipped = true, Message = $"“{name}”已在目标目录中" };
+        }
+
+        string dest = Path.Combine(targetDir, name);
+        if (File.Exists(dest) || Directory.Exists(dest))
+        {
+            switch (tag.ConflictPolicy)
+            {
+                case ConflictPolicy.Skip:
+                    return new MoveResult { SourcePath = src, Skipped = true, Message = $"目标目录已存在“{name}”，已跳过" };
+
+                case ConflictPolicy.Rename:
+                    dest = ResolveUniqueDest(dest, isDir);
+                    break;
+
+                case ConflictPolicy.Overwrite:
+                    try
+                    {
+                        if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true);
+                        else if (File.Exists(dest)) File.Delete(dest);
+                    }
+                    catch (Exception ex) when (IsLockException(ex))
+                    {
+                        EnqueuePending(src, tag, $"目标被占用：{ex.Message}");
+                        return new MoveResult { SourcePath = src, Queued = true, Message = $"目标“{name}”被占用，已加入待迁移队列" };
+                    }
+                    catch (Exception ex)
+                    {
+                        return new MoveResult { SourcePath = src, Message = $"覆盖目标失败：{ex.Message}" };
+                    }
+                    break;
+            }
+        }
+
+        try
+        {
+            _moveAction(src, dest, isDir);
+        }
+        catch (Exception ex) when (IsLockException(ex))
+        {
+            EnqueuePending(src, tag, ex.Message);
+            return new MoveResult
+            {
+                SourcePath = src,
+                Queued = true,
+                Message = $"“{name}”正在被其他程序使用，已加入待迁移队列，关闭后将自动移动",
+            };
+        }
+        catch (Exception ex)
+        {
+            return new MoveResult { SourcePath = src, Message = $"移动“{name}”失败：{ex.Message}" };
+        }
+
+        string shortcutPath = string.Empty;
+        if (tag.MoveMode == MoveMode.MoveAndShortcut)
+        {
+            try
+            {
+                string lnkBaseName = isDir ? name : Path.GetFileNameWithoutExtension(name);
+                string candidate = Path.Combine(srcParent, lnkBaseName + ".lnk");
+                candidate = ResolveUniqueDest(candidate, isDir: false);
+                shortcutPath = ShellIntegration.CreateShortcut(dest, candidate);
+            }
+            catch
+            {
+                shortcutPath = string.Empty;
+            }
+        }
+
+        var record = new MoveRecord
+        {
+            TagId = tag.Id,
+            TagName = tag.Name,
+            ItemName = name,
+            IsDir = isDir,
+            SourcePath = src,
+            DestPath = dest,
+            ShortcutPath = shortcutPath,
+        };
+
+        _store.Update(state =>
+        {
+            state.History.Insert(0, record);
+            // 最多保留 500 条归档历史，保持数据文件轻巧
+            if (state.History.Count > 500)
+            {
+                state.History.RemoveRange(500, state.History.Count - 500);
+            }
+        });
+
+        string prefix = fromQueue ? "队列重试成功：" : string.Empty;
+        return new MoveResult
+        {
+            SourcePath = src,
+            Ok = true,
+            Message = $"{prefix}已将“{name}”移动到 #{tag.Name}",
+            Record = record,
+        };
+    }
+
+    public BatchMoveSummary MoveItems(IEnumerable<string> sourcePaths, TagRule tag)
+    {
+        var summary = new BatchMoveSummary();
+        foreach (string path in sourcePaths)
+        {
+            MoveResult res = MoveItem(path, tag);
+            if (res.Ok) summary.Succeeded.Add(res);
+            else if (res.Queued) summary.Queued.Add(res);
+            else if (res.Skipped) summary.Skipped.Add(res);
+            else summary.Failed.Add(res);
+        }
+        return summary;
+    }
+
+    public (bool Ok, string Message) UndoRecord(string recordId)
+    {
+        MoveRecord? record = _store.Load().History.FirstOrDefault(r => r.Id == recordId);
+        if (record is null) return (false, "未找到对应的移动记录");
+        if (record.Reverted) return (false, "该记录已撤销过");
+
+        bool destExists = record.IsDir ? Directory.Exists(record.DestPath) : File.Exists(record.DestPath);
+        if (!destExists) return (false, $"目标位置已不存在，无法撤销：{record.DestPath}");
+
+        string origDir = Path.GetDirectoryName(record.SourcePath) ?? string.Empty;
+        if (!string.IsNullOrEmpty(origDir))
+        {
+            Directory.CreateDirectory(origDir);
+        }
+
+        // 若归档时保留了桌面快捷方式，撤销前先清理
+        if (!string.IsNullOrEmpty(record.ShortcutPath) && File.Exists(record.ShortcutPath))
+        {
+            try { File.Delete(record.ShortcutPath); } catch { }
+        }
+
+        string restoreTarget = ResolveUniqueDest(record.SourcePath, record.IsDir);
+        try
+        {
+            _moveAction(record.DestPath, restoreTarget, record.IsDir);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"撤销失败（文件可能正被占用）：{ex.Message}");
+        }
+
+        _store.Update(state =>
+        {
+            MoveRecord? target = state.History.FirstOrDefault(r => r.Id == recordId);
+            if (target is not null) target.Reverted = true;
+        });
+
+        return (true, $"已将“{record.ItemName}”恢复到：{restoreTarget}");
+    }
+
+    public (bool Ok, string Message) UndoLatest()
+    {
+        MoveRecord? latest = _store.Load().History.FirstOrDefault(r => !r.Reverted);
+        if (latest is null) return (false, "当前没有可撤销的归档记录");
+        return UndoRecord(latest.Id);
+    }
+
+    public List<MoveResult> ProcessPendingTasks()
+    {
+        var results = new List<MoveResult>();
+        AppDataState snapshot = _store.Load();
+        foreach (PendingTask task in snapshot.PendingTasks.ToList())
+        {
+            bool exists = File.Exists(task.SourcePath) || Directory.Exists(task.SourcePath);
+            TagRule? tag = snapshot.Tags.FirstOrDefault(t => t.Id == task.TagId);
+            if (!exists || tag is null)
+            {
+                RemovePendingTask(task.Id);
+                continue;
+            }
+
+            MoveResult res = MoveItem(task.SourcePath, tag, fromQueue: true);
+            results.Add(res);
+            if (res.Ok || res.Skipped)
+            {
+                RemovePendingTask(task.Id);
+            }
+        }
+        return results;
+    }
+
+    public void RemovePendingTask(string taskId)
+    {
+        _store.Update(state => state.PendingTasks.RemoveAll(t => t.Id == taskId));
+    }
+
+    private void EnqueuePending(string sourcePath, TagRule tag, string error)
+    {
+        _store.Update(state =>
+        {
+            PendingTask? existing = state.PendingTasks.FirstOrDefault(
+                t => string.Equals(t.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                existing.TagId = tag.Id;
+                existing.TagName = tag.Name;
+                existing.LastError = error;
+                existing.RetryCount++;
+            }
+            else
+            {
+                state.PendingTasks.Add(new PendingTask
+                {
+                    SourcePath = sourcePath,
+                    TagId = tag.Id,
+                    TagName = tag.Name,
+                    LastError = error,
+                });
+            }
+        });
+    }
+
+    /// <summary>安全移动文件或文件夹，自动兼容同盘快速移动与跨盘符递归复制+删除。</summary>
+    public static void MoveFileOrDirectorySafe(string src, string dest, bool isDir)
+    {
+        if (!isDir)
+        {
+            File.Move(src, dest);
+            return;
+        }
+
+        string? srcRoot = Path.GetPathRoot(src);
+        string? destRoot = Path.GetPathRoot(dest);
+        if (string.Equals(srcRoot, destRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            Directory.Move(src, dest);
+            return;
+        }
+
+        // .NET Directory.Move 不支持跨卷移动，需先递归复制再删除源目录
+        CopyDirectoryRecursive(src, dest);
+        Directory.Delete(src, recursive: true);
+    }
+
+    private static void CopyDirectoryRecursive(string srcDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (string file in Directory.EnumerateFiles(srcDir))
+        {
+            string targetFile = Path.Combine(destDir, Path.GetFileName(file));
+            File.Copy(file, targetFile, overwrite: true);
+        }
+        foreach (string subDir in Directory.EnumerateDirectories(srcDir))
+        {
+            string targetSub = Path.Combine(destDir, Path.GetFileName(subDir));
+            CopyDirectoryRecursive(subDir, targetSub);
+        }
+    }
+
+    private static bool IsSameOrSubPath(string candidate, string root)
+    {
+        string c = Path.GetFullPath(candidate).TrimEnd('\\') + "\\";
+        string r = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+        return c.StartsWith(r, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ResolveUniqueDest(string dest, bool isDir)
+    {
+        if (!File.Exists(dest) && !Directory.Exists(dest))
+        {
+            return dest;
+        }
+
+        string parent = Path.GetDirectoryName(dest) ?? string.Empty;
+        string stem = isDir ? Path.GetFileName(dest) : Path.GetFileNameWithoutExtension(dest);
+        string ext = isDir ? string.Empty : Path.GetExtension(dest);
+
+        int idx = 1;
+        while (true)
+        {
+            string candidate = Path.Combine(parent, $"{stem} ({idx}){ext}");
+            if (!File.Exists(candidate) && !Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+            idx++;
+        }
+    }
+
+    private static bool IsLockException(Exception ex)
+    {
+        if (ex is UnauthorizedAccessException) return true;
+        if (ex is IOException ioEx)
+        {
+            int win32 = ioEx.HResult & 0xFFFF;
+            // 32 = ERROR_SHARING_VIOLATION, 33 = ERROR_LOCK_VIOLATION, 5 = ERROR_ACCESS_DENIED
+            return win32 is 5 or 32 or 33;
+        }
+        return false;
+    }
+}

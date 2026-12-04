@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>DeskTagSetup</AssemblyName>
+    <RootNamespace>DeskTag.Installer</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>DeskTag 安装程序</Product>
+    <ApplicationIcon>Assets\desktag-setup.ico</ApplicationIcon>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\desktag-setup.ico" />
+    <!-- 将已发布的单文件主程序 DeskTag.exe 嵌入安装器内部，实现纯单文件分发 -->
+    <EmbeddedResource Include="..\..\release\DeskTag.exe" LogicalName="DeskTag.Payload.DeskTag.exe" />
+  </ItemGroup>
+
+</Project>

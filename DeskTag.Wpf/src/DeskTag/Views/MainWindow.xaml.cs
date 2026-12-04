@@ -1,0 +1,856 @@
+using System.ComponentModel;
+using System.Drawing;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using DeskTag.Models;
+using DeskTag.Services;
+using WinForms = System.Windows.Forms;
+using WpfApp = System.Windows.Application;
+using WpfBrush = System.Windows.Media.Brush;
+using WpfButton = System.Windows.Controls.Button;
+using WpfColor = System.Windows.Media.Color;
+using WpfColorConverter = System.Windows.Media.ColorConverter;
+using WpfDataFormats = System.Windows.DataFormats;
+using WpfDataObject = System.Windows.DataObject;
+using WpfDragDrop = System.Windows.DragDrop;
+using WpfDragDropEffects = System.Windows.DragDropEffects;
+using WpfMessageBox = System.Windows.MessageBox;
+using WpfPoint = System.Windows.Point;
+
+namespace DeskTag.Views;
+
+public partial class MainWindow : Window
+{
+    private readonly DataStore _store;
+    private readonly FileMoverService _mover;
+    private readonly string _desktopDir;
+    private readonly FloatingDropBar _dropBar;
+    private readonly Dictionary<FileCategory, ToggleButton> _categoryButtons = new();
+
+    private FileSystemWatcher? _watcher;
+    private readonly DispatcherTimer _debounceTimer;
+    private readonly DispatcherTimer _pendingTimer;
+    private WinForms.NotifyIcon? _trayIcon;
+
+    private List<DesktopItem> _allDesktopItems = new();
+    private FileCategory _selectedCategory = FileCategory.All;
+    private WpfPoint _dragStartPoint;
+    private bool _reallyQuit;
+
+    public MainWindow(DataStore store, FileMoverService mover, string? desktopDir = null)
+    {
+        InitializeComponent();
+        _store = store;
+        _mover = mover;
+        _desktopDir = desktopDir ?? ShellIntegration.GetDesktopDirectory();
+
+        _dropBar = new FloatingDropBar();
+        _dropBar.FilesDropped += OnFilesDroppedToTag;
+        _dropBar.OpenMainRequested += ShowAndActivate;
+
+        _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _debounceTimer.Tick += (_, _) =>
+        {
+            _debounceTimer.Stop();
+            RefreshDesktop();
+        };
+
+        _pendingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _pendingTimer.Tick += (_, _) => RetryPendingSilent();
+        _pendingTimer.Start();
+
+        BuildCategoryPills();
+        InitDesktopWatcher();
+        InitTrayIcon();
+        LoadSettingsUi();
+        RefreshAll();
+
+        StatusBarText.Text = $"正在监测桌面：{_desktopDir}";
+        DesktopDirText.Text = $"当前监测桌面目录：{_desktopDir}";
+
+        if (_store.Load().ShowDropBarOnStart)
+        {
+            _dropBar.Show();
+        }
+    }
+
+    #region 初始化（分类胶囊、桌面监听、系统托盘）
+
+    private void BuildCategoryPills()
+    {
+        foreach (FileCategory cat in Enum.GetValues<FileCategory>())
+        {
+            var pill = new ToggleButton
+            {
+                Content = cat.ToDisplayName(),
+                Style = (Style)FindResource("PillToggleButton"),
+                IsChecked = cat == FileCategory.All,
+                Tag = cat,
+            };
+            pill.Click += (_, _) => SelectCategory(cat);
+            _categoryButtons[cat] = pill;
+            CategoryFilterPanel.Children.Add(pill);
+        }
+    }
+
+    private void InitDesktopWatcher()
+    {
+        if (!Directory.Exists(_desktopDir)) return;
+        try
+        {
+            _watcher = new FileSystemWatcher(_desktopDir)
+            {
+                IncludeSubdirectories = false,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                EnableRaisingEvents = true,
+            };
+            FileSystemEventHandler trigger = (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                _debounceTimer.Stop();
+                _debounceTimer.Start();
+            });
+            _watcher.Created += trigger;
+            _watcher.Deleted += trigger;
+            _watcher.Changed += trigger;
+            _watcher.Renamed += (_, _) => trigger(this, null!);
+        }
+        catch
+        {
+            // 若监控初始化失败，仍可手动刷新
+        }
+    }
+
+    private void InitTrayIcon()
+    {
+        var menu = new WinForms.ContextMenuStrip();
+        menu.Items.Add("打开 DeskTag 主窗口", null, (_, _) => Dispatcher.Invoke(ShowAndActivate));
+        menu.Items.Add("显示 / 隐藏桌面悬浮拖拽栏", null, (_, _) => Dispatcher.Invoke(ToggleDropBar));
+        menu.Items.Add("撤销最近一次归档", null, (_, _) => Dispatcher.Invoke(UndoLatest));
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        menu.Items.Add("退出 DeskTag", null, (_, _) => Dispatcher.Invoke(QuitApp));
+
+        _trayIcon = new WinForms.NotifyIcon
+        {
+            Text = "DeskTag - Windows 桌面标签分类与归档",
+            Icon = CreateTrayIcon(),
+            Visible = true,
+            ContextMenuStrip = menu,
+        };
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowAndActivate);
+    }
+
+    private static Icon CreateTrayIcon()
+    {
+        try
+        {
+            var resourceInfo = WpfApp.GetResourceStream(new Uri("pack://application:,,,/Assets/desktag.ico"));
+            if (resourceInfo?.Stream is not null)
+            {
+                using Stream stream = resourceInfo.Stream;
+                return new Icon(stream);
+            }
+        }
+        catch
+        {
+            // 回退到默认系统图标
+        }
+        return SystemIcons.Application;
+    }
+
+    private void LoadSettingsUi()
+    {
+        AppDataState state = _store.Load();
+        ShowDropBarCheck.IsChecked = state.ShowDropBarOnStart;
+        MinimizeToTrayCheck.IsChecked = state.MinimizeToTrayOnClose;
+        RefreshContextMenuStatus();
+    }
+
+    #endregion
+
+    #region 数据刷新与渲染
+
+    public void RefreshAll()
+    {
+        RefreshTags();
+        RefreshDesktop();
+        RefreshHistory();
+        RefreshPending();
+    }
+
+    private void RefreshTags()
+    {
+        List<TagRule> tags = _store.ListTags();
+        _dropBar.SetTags(tags);
+
+        SidebarTagsPanel.Children.Clear();
+        if (tags.Count == 0)
+        {
+            SidebarTagsPanel.Children.Add(new TextBlock
+            {
+                Text = "还没有标签。\n点击上方“+ 新建标签”创建一个标签并绑定目标文件夹。",
+                FontSize = 12,
+                Foreground = (WpfBrush)FindResource("TextMutedBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 10, 4, 10),
+            });
+            return;
+        }
+
+        foreach (TagRule tag in tags)
+        {
+            SidebarTagsPanel.Children.Add(CreateSidebarTagItem(tag));
+        }
+    }
+
+    private UIElement CreateSidebarTagItem(TagRule tag)
+    {
+        WpfColor accentColor = ParseColorOrDefault(tag.Color);
+        var accentBrush = new SolidColorBrush(accentColor);
+        var normalBg = new SolidColorBrush(Colors.White);
+        var dragBg = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#EFF6FF"));
+        var normalBorder = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#E2E8F0"));
+
+        var wrapper = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+
+        var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        titleRow.Children.Add(new System.Windows.Shapes.Ellipse
+        {
+            Width = 9,
+            Height = 9,
+            Fill = accentBrush,
+            Margin = new Thickness(0, 0, 7, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = $"#{tag.Name}",
+            FontWeight = FontWeights.Bold,
+            FontSize = 13,
+            Foreground = (WpfBrush)FindResource("TextPrimaryBrush"),
+        });
+
+        var pathText = new TextBlock
+        {
+            Text = tag.TargetDir,
+            FontSize = 11,
+            Foreground = (WpfBrush)FindResource("TextMutedBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 3, 0, 0),
+            ToolTip = tag.TargetDir,
+        };
+
+        var hintText = new TextBlock
+        {
+            Text = "拖入文件/文件夹到此归档",
+            FontSize = 11,
+            Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8")),
+            Margin = new Thickness(0, 2, 0, 0),
+        };
+
+        var content = new StackPanel();
+        content.Children.Add(titleRow);
+        content.Children.Add(pathText);
+        content.Children.Add(hintText);
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var colorBar = new Border
+        {
+            Background = accentBrush,
+            CornerRadius = new CornerRadius(3, 0, 0, 3),
+        };
+        Grid.SetColumn(colorBar, 0);
+
+        var pad = new Border { Padding = new Thickness(10, 8, 10, 8), Child = content };
+        Grid.SetColumn(pad, 1);
+
+        grid.Children.Add(colorBar);
+        grid.Children.Add(pad);
+
+        var card = new Border
+        {
+            Background = normalBg,
+            BorderBrush = normalBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            AllowDrop = true,
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Child = grid,
+        };
+
+        card.MouseLeftButtonUp += (_, _) =>
+        {
+            List<string> selected = GetSelectedDesktopPaths();
+            if (selected.Count > 0)
+            {
+                ExecuteMove(selected, tag);
+            }
+            else
+            {
+                ShellIntegration.OpenInExplorer(tag.TargetDir);
+            }
+        };
+
+        card.DragEnter += (_, e) =>
+        {
+            if (e.Data.GetDataPresent(WpfDataFormats.FileDrop))
+            {
+                e.Effects = WpfDragDropEffects.Move;
+                card.Background = dragBg;
+                card.BorderBrush = accentBrush;
+                card.BorderThickness = new Thickness(1.8);
+                hintText.Text = $"松手立即移动到 #{tag.Name}";
+                hintText.Foreground = accentBrush;
+                e.Handled = true;
+            }
+        };
+        card.DragLeave += (_, _) =>
+        {
+            card.Background = normalBg;
+            card.BorderBrush = normalBorder;
+            card.BorderThickness = new Thickness(1);
+            hintText.Text = "拖入文件/文件夹到此归档";
+            hintText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8"));
+        };
+        card.Drop += (_, e) =>
+        {
+            card.Background = normalBg;
+            card.BorderBrush = normalBorder;
+            card.BorderThickness = new Thickness(1);
+            hintText.Text = "拖入文件/文件夹到此归档";
+            hintText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8"));
+
+            if (e.Data.GetDataPresent(WpfDataFormats.FileDrop) &&
+                e.Data.GetData(WpfDataFormats.FileDrop) is string[] files &&
+                files.Length > 0)
+            {
+                ExecuteMove(files.ToList(), tag);
+                e.Handled = true;
+            }
+        };
+
+        wrapper.Children.Add(card);
+
+        // 卡片下方轻量操作条
+        var opRow = new Grid { Margin = new Thickness(4, 4, 2, 0) };
+        opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var modeText = new TextBlock
+        {
+            Text = tag.ModeDisplay,
+            FontSize = 11,
+            Foreground = (WpfBrush)FindResource("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        opRow.Children.Add(modeText);
+
+        var openBtn = MakeMiniActionButton("打开", () => ShellIntegration.OpenInExplorer(tag.TargetDir));
+        Grid.SetColumn(openBtn, 1);
+        opRow.Children.Add(openBtn);
+
+        var editBtn = MakeMiniActionButton("编辑", () => EditTag(tag));
+        Grid.SetColumn(editBtn, 2);
+        opRow.Children.Add(editBtn);
+
+        var delBtn = new WpfButton
+        {
+            Content = "删除",
+            Style = (Style)FindResource("DangerButton"),
+            Padding = new Thickness(7, 2, 7, 2),
+            FontSize = 11,
+            Margin = new Thickness(4, 0, 0, 0),
+        };
+        delBtn.Click += (_, _) => DeleteTag(tag);
+        Grid.SetColumn(delBtn, 3);
+        opRow.Children.Add(delBtn);
+
+        wrapper.Children.Add(opRow);
+        return wrapper;
+    }
+
+    private WpfButton MakeMiniActionButton(string label, Action onClick)
+    {
+        var btn = new WpfButton
+        {
+            Content = label,
+            Style = (Style)FindResource("FluentButton"),
+            Padding = new Thickness(7, 2, 7, 2),
+            FontSize = 11,
+            Margin = new Thickness(4, 0, 0, 0),
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private void RefreshDesktop()
+    {
+        _allDesktopItems = DesktopClassifier.ScanDesktop(_desktopDir);
+        UpdateCategoryCounts();
+        RenderDesktopGrid();
+    }
+
+    private void UpdateCategoryCounts()
+    {
+        var counts = new Dictionary<FileCategory, int>();
+        foreach (FileCategory cat in Enum.GetValues<FileCategory>()) counts[cat] = 0;
+        counts[FileCategory.All] = _allDesktopItems.Count;
+        foreach (DesktopItem item in _allDesktopItems) counts[item.Category]++;
+
+        foreach (var (cat, btn) in _categoryButtons)
+        {
+            btn.Content = $"{cat.ToDisplayName()} ({counts[cat]})";
+        }
+    }
+
+    private void SelectCategory(FileCategory category)
+    {
+        _selectedCategory = category;
+        foreach (var (cat, btn) in _categoryButtons)
+        {
+            btn.IsChecked = cat == category;
+        }
+        RenderDesktopGrid();
+    }
+
+    private void RenderDesktopGrid()
+    {
+        string kw = SearchBox.Text.Trim();
+        IEnumerable<DesktopItem> query = _allDesktopItems;
+        if (_selectedCategory != FileCategory.All)
+        {
+            query = query.Where(i => i.Category == _selectedCategory);
+        }
+        if (!string.IsNullOrEmpty(kw))
+        {
+            query = query.Where(i => i.Name.Contains(kw, StringComparison.OrdinalIgnoreCase));
+        }
+        DesktopGrid.ItemsSource = query.ToList();
+    }
+
+    private void RefreshHistory()
+    {
+        HistoryGrid.ItemsSource = _store.Load().History;
+    }
+
+    private void RefreshPending()
+    {
+        List<PendingTask> tasks = _store.Load().PendingTasks;
+        PendingGrid.ItemsSource = tasks;
+        PendingTabItem.Header = tasks.Count > 0 ? $"待迁移队列 ({tasks.Count})" : "待迁移队列";
+    }
+
+    #endregion
+
+    #region 归档与拖拽交互
+
+    private List<string> GetSelectedDesktopPaths()
+    {
+        return DesktopGrid.SelectedItems
+            .OfType<DesktopItem>()
+            .Select(i => i.FullPath)
+            .ToList();
+    }
+
+    private void OnFilesDroppedToTag(string tagId, List<string> paths)
+    {
+        TagRule? tag = _store.GetTag(tagId);
+        if (tag is null) return;
+        ExecuteMove(paths, tag);
+    }
+
+    private void ExecuteMove(List<string> paths, TagRule tag)
+    {
+        BatchMoveSummary summary = _mover.MoveItems(paths, tag);
+        var parts = new List<string>();
+        if (summary.Succeeded.Count > 0) parts.Add($"已归档 {summary.Succeeded.Count} 项到 #{tag.Name}");
+        if (summary.Queued.Count > 0) parts.Add($"{summary.Queued.Count} 项被占用已入队");
+        if (summary.Skipped.Count > 0) parts.Add($"跳过 {summary.Skipped.Count} 项");
+        if (summary.Failed.Count > 0) parts.Add($"失败 {summary.Failed.Count} 项");
+
+        string msg = parts.Count > 0 ? string.Join("，", parts) : "没有可处理的项目";
+        StatusBarText.Text = msg;
+        _dropBar.ShowFeedback(msg);
+
+        RefreshDesktop();
+        RefreshHistory();
+        RefreshPending();
+
+        if (summary.Failed.Count > 0)
+        {
+            string details = string.Join("\n", summary.Failed.Take(5).Select(r => r.Message));
+            WpfMessageBox.Show(this, details, "部分归档失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void DesktopGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _dragStartPoint = e.GetPosition(null);
+    }
+
+    private void DesktopGrid_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+        WpfPoint current = e.GetPosition(null);
+        if (Math.Abs(current.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(current.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        List<string> selected = GetSelectedDesktopPaths();
+        if (selected.Count == 0) return;
+
+        var dataObj = new WpfDataObject(WpfDataFormats.FileDrop, selected.ToArray());
+        WpfDragDrop.DoDragDrop(DesktopGrid, dataObj, WpfDragDropEffects.Move);
+    }
+
+    private void DesktopGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (DesktopGrid.SelectedItem is DesktopItem item)
+        {
+            ShellIntegration.OpenInExplorer(item.FullPath);
+        }
+    }
+
+    private void DesktopGrid_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        DesktopItemContextMenu.Items.Clear();
+        List<string> paths = GetSelectedDesktopPaths();
+        if (paths.Count == 0)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        List<TagRule> tags = _store.ListTags();
+        var tagParent = new MenuItem { Header = "贴标签并立即移动到..." };
+        if (tags.Count == 0)
+        {
+            tagParent.Items.Add(new MenuItem { Header = "（请先新建标签）", IsEnabled = false });
+        }
+        else
+        {
+            foreach (TagRule tag in tags)
+            {
+                var item = new MenuItem { Header = $"#{tag.Name}  →  {tag.TargetDir}" };
+                item.Click += (_, _) => ExecuteMove(paths, tag);
+                tagParent.Items.Add(item);
+            }
+        }
+        DesktopItemContextMenu.Items.Add(tagParent);
+        DesktopItemContextMenu.Items.Add(new Separator());
+
+        var locateItem = new MenuItem { Header = "在资源管理器中定位" };
+        locateItem.Click += (_, _) => ShellIntegration.OpenInExplorer(paths[0], selectItem: true);
+        DesktopItemContextMenu.Items.Add(locateItem);
+    }
+
+    #endregion
+
+    #region 按钮与菜单事件
+
+    private void AddTag_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new TagEditDialog { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            TagRule r = dlg.ResultTag;
+            try
+            {
+                _store.AddTag(r.Name, r.TargetDir, r.Color, r.MoveMode, r.ConflictPolicy);
+                RefreshTags();
+                StatusBarText.Text = $"已创建标签 #{r.Name} → {r.TargetDir}";
+            }
+            catch (Exception ex)
+            {
+                WpfMessageBox.Show(this, ex.Message, "创建失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    private void EditTag(TagRule tag)
+    {
+        var dlg = new TagEditDialog(tag) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            try
+            {
+                _store.UpdateTag(dlg.ResultTag);
+                RefreshTags();
+                StatusBarText.Text = $"已更新标签 #{dlg.ResultTag.Name}";
+            }
+            catch (Exception ex)
+            {
+                WpfMessageBox.Show(this, ex.Message, "更新失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    private void DeleteTag(TagRule tag)
+    {
+        MessageBoxResult confirm = WpfMessageBox.Show(
+            this,
+            $"确定要删除标签“#{tag.Name}”吗？\n（仅删除标签配置，不会删除目标目录里已归档的文件）",
+            "确认删除标签",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm == MessageBoxResult.Yes)
+        {
+            _store.DeleteTag(tag.Id);
+            RefreshTags();
+            RefreshPending();
+        }
+    }
+
+    private void QuickTagSelected_Click(object sender, RoutedEventArgs e)
+    {
+        List<string> paths = GetSelectedDesktopPaths();
+        if (paths.Count == 0)
+        {
+            WpfMessageBox.Show(this, "请先在桌面列表中选中至少一个文件或文件夹。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dlg = new QuickTagDialog(_store, _mover, paths) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            RefreshDesktop();
+            RefreshHistory();
+            RefreshPending();
+            StatusBarText.Text = "快速贴标签归档完成";
+        }
+    }
+
+    private void UndoLatest_Click(object sender, RoutedEventArgs e) => UndoLatest();
+
+    private void UndoLatest()
+    {
+        var (ok, msg) = _mover.UndoLatest();
+        StatusBarText.Text = msg;
+        if (ok)
+        {
+            RefreshDesktop();
+            RefreshHistory();
+        }
+        else
+        {
+            WpfMessageBox.Show(this, msg, "撤销提示", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void UndoRecordRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is WpfButton btn && btn.Tag is string recordId)
+        {
+            var (ok, msg) = _mover.UndoRecord(recordId);
+            StatusBarText.Text = msg;
+            if (ok)
+            {
+                RefreshDesktop();
+                RefreshHistory();
+            }
+            else
+            {
+                WpfMessageBox.Show(this, msg, "撤销提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    private void LocateRecordRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is WpfButton btn && btn.Tag is MoveRecord rec)
+        {
+            string target = rec.Reverted ? rec.SourcePath : rec.DestPath;
+            ShellIntegration.OpenInExplorer(target, selectItem: true);
+        }
+    }
+
+    private void RetryPending_Click(object sender, RoutedEventArgs e)
+    {
+        List<MoveResult> results = _mover.ProcessPendingTasks();
+        RefreshDesktop();
+        RefreshHistory();
+        RefreshPending();
+        int okCnt = results.Count(r => r.Ok);
+        StatusBarText.Text = $"队列重试完成：成功归档 {okCnt} 项";
+    }
+
+    private void RetryPendingSilent()
+    {
+        if (_store.Load().PendingTasks.Count == 0) return;
+        List<MoveResult> results = _mover.ProcessPendingTasks();
+        if (results.Any(r => r.Ok))
+        {
+            RefreshDesktop();
+            RefreshHistory();
+            RefreshPending();
+            int okCnt = results.Count(r => r.Ok);
+            StatusBarText.Text = $"后台队列自动完成 {okCnt} 项归档";
+        }
+    }
+
+    private void CancelPendingRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is WpfButton btn && btn.Tag is string taskId)
+        {
+            _mover.RemovePendingTask(taskId);
+            RefreshPending();
+        }
+    }
+
+    private void RefreshDesktop_Click(object sender, RoutedEventArgs e) => RefreshDesktop();
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RenderDesktopGrid();
+
+    private void ToggleDropBar_Click(object sender, RoutedEventArgs e) => ToggleDropBar();
+
+    private void ToggleDropBar()
+    {
+        if (_dropBar.IsVisible) _dropBar.Hide();
+        else
+        {
+            _dropBar.Show();
+            _dropBar.Activate();
+        }
+    }
+
+    private void RefreshContextMenuStatus()
+    {
+        if (ShellIntegration.IsContextMenuRegistered())
+        {
+            CtxStatusText.Text = "当前状态：✅ 已注册到 Windows 右键菜单";
+            CtxStatusText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#059669"));
+        }
+        else
+        {
+            CtxStatusText.Text = "当前状态：未注册";
+            CtxStatusText.Foreground = (WpfBrush)FindResource("TextMutedBrush");
+        }
+    }
+
+    private void RegisterCtx_Click(object sender, RoutedEventArgs e)
+    {
+        var (ok, msg) = ShellIntegration.RegisterContextMenu();
+        RefreshContextMenuStatus();
+        WpfMessageBox.Show(this, msg, "右键菜单集成", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    private void UnregisterCtx_Click(object sender, RoutedEventArgs e)
+    {
+        var (ok, msg) = ShellIntegration.UnregisterContextMenu();
+        RefreshContextMenuStatus();
+        WpfMessageBox.Show(this, msg, "右键菜单集成", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    private void OpenDesktopDir_Click(object sender, RoutedEventArgs e) => ShellIntegration.OpenInExplorer(_desktopDir);
+
+    private void ShowDropBarCheck_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = ShowDropBarCheck.IsChecked == true;
+        _store.Update(s => s.ShowDropBarOnStart = show);
+        if (show) _dropBar.Show();
+        else _dropBar.Hide();
+    }
+
+    private void MinimizeToTrayCheck_Click(object sender, RoutedEventArgs e)
+    {
+        bool minToTray = MinimizeToTrayCheck.IsChecked == true;
+        _store.Update(s => s.MinimizeToTrayOnClose = minToTray);
+    }
+
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.F5)
+        {
+            RefreshAll();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Z)
+        {
+            UndoLatest();
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.T)
+        {
+            QuickTagSelected_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+        }
+    }
+
+    #endregion
+
+    #region 窗口与托盘生命周期
+
+    public void ShowAndActivate()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+    }
+
+    private void QuitApp()
+    {
+        _reallyQuit = true;
+        _watcher?.Dispose();
+        _pendingTimer.Stop();
+        _dropBar.Close();
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+        }
+        WpfApp.Current.Shutdown();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_reallyQuit && _store.Load().MinimizeToTrayOnClose)
+        {
+            e.Cancel = true;
+            Hide();
+            _trayIcon?.ShowBalloonTip(
+                2000,
+                "DeskTag",
+                "已最小化到系统托盘，悬浮拖拽栏与右键归档继续生效。",
+                WinForms.ToolTipIcon.Info);
+            return;
+        }
+
+        _watcher?.Dispose();
+        _pendingTimer.Stop();
+        _dropBar.Close();
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+        }
+        base.OnClosing(e);
+    }
+
+    private static WpfColor ParseColorOrDefault(string hex)
+    {
+        try
+        {
+            return (WpfColor)WpfColorConverter.ConvertFromString(hex);
+        }
+        catch
+        {
+            return (WpfColor)WpfColorConverter.ConvertFromString("#2563EB");
+        }
+    }
+
+    #endregion
+}

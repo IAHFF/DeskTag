@@ -1,0 +1,79 @@
+<Window x:Class="DeskTag.Views.FloatingDropBar"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DeskTag 悬浮拖拽栏"
+        Width="252"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        FontFamily="Microsoft YaHei UI, Segoe UI">
+    <Border Margin="8"
+            Background="#F5F8FAFC"
+            BorderBrush="#CBD5E1"
+            BorderThickness="1"
+            CornerRadius="12"
+            MouseLeftButtonDown="Container_MouseLeftButtonDown">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.14" Color="#0F172A"/>
+        </Border.Effect>
+
+        <StackPanel Margin="10,9,10,10">
+            <!-- 顶栏把手与操作按钮 -->
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Text="DeskTag 拖拽归档"
+                           FontWeight="Bold"
+                           FontSize="12"
+                           Foreground="#334155"
+                           VerticalAlignment="Center"/>
+
+                <Button x:Name="CollapseBtn"
+                        Grid.Column="1"
+                        Content="−"
+                        ToolTip="折叠/展开悬浮栏"
+                        Style="{StaticResource IconMiniButton}"
+                        Margin="4,0,0,0"
+                        Click="CollapseBtn_Click"/>
+
+                <Button Grid.Column="2"
+                        Content="主"
+                        ToolTip="打开 DeskTag 主窗口"
+                        Style="{StaticResource IconMiniButton}"
+                        Margin="4,0,0,0"
+                        Click="OpenMainBtn_Click"/>
+
+                <Button Grid.Column="3"
+                        Content="×"
+                        ToolTip="隐藏悬浮栏（可从系统托盘重新打开）"
+                        Style="{StaticResource IconMiniButton}"
+                        Margin="4,0,0,0"
+                        Click="HideBtn_Click"/>
+            </Grid>
+
+            <!-- 标签拖拽卡片列表 -->
+            <ScrollViewer x:Name="CardsScroll"
+                          MaxHeight="420"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="CardsPanel"/>
+            </ScrollViewer>
+
+            <TextBlock x:Name="StatusText"
+                       Text="把桌面文件直接拖到标签上"
+                       FontSize="11"
+                       Foreground="#64748B"
+                       TextWrapping="Wrap"
+                       Margin="2,6,2,0"/>
+        </StackPanel>
+    </Border>
+</Window>

@@ -1,0 +1,138 @@
+namespace DeskTag.Models;
+
+/// <summary>贴标签后的文件处理模式。</summary>
+public enum MoveMode
+{
+    /// <summary>直接移动到目标目录，桌面保持整洁。</summary>
+    Move = 0,
+    /// <summary>移动到目标目录并在桌面保留 .lnk 快捷方式。</summary>
+    MoveAndShortcut = 1,
+}
+
+/// <summary>目标目录存在同名文件或文件夹时的冲突策略。</summary>
+public enum ConflictPolicy
+{
+    /// <summary>自动重命名，例如 报告 (1).docx。</summary>
+    Rename = 0,
+    /// <summary>覆盖目标同名项。</summary>
+    Overwrite = 1,
+    /// <summary>跳过不移动。</summary>
+    Skip = 2,
+}
+
+/// <summary>桌面默认文件分类。</summary>
+public enum FileCategory
+{
+    All,
+    Folder,
+    Document,
+    Image,
+    Media,
+    Archive,
+    App,
+    Other,
+}
+
+public static class FileCategoryExtensions
+{
+    public static string ToDisplayName(this FileCategory category) => category switch
+    {
+        FileCategory.All => "全部",
+        FileCategory.Folder => "文件夹",
+        FileCategory.Document => "文档",
+        FileCategory.Image => "图片",
+        FileCategory.Media => "音视频",
+        FileCategory.Archive => "压缩包",
+        FileCategory.App => "程序与快捷方式",
+        FileCategory.Other => "其他",
+        _ => "其他",
+    };
+}
+
+/// <summary>标签及其绑定的文件系统目标路径。</summary>
+public sealed class TagRule
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public string TargetDir { get; set; } = string.Empty;
+    public string Color { get; set; } = "#2563EB";
+    public MoveMode MoveMode { get; set; } = MoveMode.Move;
+    public ConflictPolicy ConflictPolicy { get; set; } = ConflictPolicy.Rename;
+    public int SortOrder { get; set; }
+    public string CreatedAt { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+    public string ModeDisplay => MoveMode == MoveMode.MoveAndShortcut ? "留快捷方式" : "直接移动";
+}
+
+/// <summary>文件移动历史记录，支持审计与一键撤销。</summary>
+public sealed class MoveRecord
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string TagId { get; set; } = string.Empty;
+    public string TagName { get; set; } = string.Empty;
+    public string ItemName { get; set; } = string.Empty;
+    public bool IsDir { get; set; }
+    public string SourcePath { get; set; } = string.Empty;
+    public string DestPath { get; set; } = string.Empty;
+    public string ShortcutPath { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+    public bool Reverted { get; set; }
+
+    public string IconPrefix => IsDir ? "📁 " : "📄 ";
+    public string DisplayName => $"{IconPrefix}{ItemName}";
+    public string StatusDisplay => Reverted ? "已撤销" : "已归档";
+}
+
+/// <summary>因文件被占用而暂存的待迁移任务。</summary>
+public sealed class PendingTask
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string SourcePath { get; set; } = string.Empty;
+    public string TagId { get; set; } = string.Empty;
+    public string TagName { get; set; } = string.Empty;
+    public string LastError { get; set; } = string.Empty;
+    public int RetryCount { get; set; }
+    public string CreatedAt { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+}
+
+/// <summary>应用持久化状态根对象。</summary>
+public sealed class AppDataState
+{
+    public bool InitializedDefaults { get; set; }
+    public bool ShowDropBarOnStart { get; set; } = true;
+    public bool MinimizeToTrayOnClose { get; set; } = true;
+    public List<TagRule> Tags { get; set; } = new();
+    public List<MoveRecord> History { get; set; } = new();
+    public List<PendingTask> PendingTasks { get; set; } = new();
+}
+
+/// <summary>桌面上的单个文件或文件夹条目。</summary>
+public sealed class DesktopItem
+{
+    public string Name { get; set; } = string.Empty;
+    public string FullPath { get; set; } = string.Empty;
+    public bool IsDir { get; set; }
+    public FileCategory Category { get; set; } = FileCategory.Other;
+    public long SizeBytes { get; set; }
+    public DateTime ModifiedTime { get; set; }
+    public string Extension { get; set; } = string.Empty;
+
+    public string DisplayName => (IsDir ? "📁 " : "📄 ") + Name;
+    public string CategoryDisplay => Category.ToDisplayName();
+    public string SizeDisplay => FormatSize(SizeBytes, IsDir);
+    public string ModifiedDisplay => ModifiedTime.ToString("yyyy-MM-dd HH:mm");
+
+    public static string FormatSize(long bytes, bool isDir)
+    {
+        if (isDir) return "文件夹";
+        string[] units = { "B", "KB", "MB", "GB", "TB" };
+        double size = bytes;
+        int idx = 0;
+        while (size >= 1024 && idx < units.Length - 1)
+        {
+            size /= 1024;
+            idx++;
+        }
+        return idx == 0 ? $"{size:0} {units[idx]}" : $"{size:0.0} {units[idx]}";
+    }
+}

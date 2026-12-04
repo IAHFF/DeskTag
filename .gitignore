@@ -1,0 +1,21 @@
+# Python 虚拟环境与缓存
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# .NET 构建与发布产物
+**/bin/
+**/obj/
+DeskTag.Wpf/release/
+DeskTag.Wpf/release-installer/
+DeskTag.Wpf/release-standalone/
+.vs/
+*.user
+*.suo
+
+# 系统与临时文件
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
