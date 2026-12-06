@@ -2,19 +2,18 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
-    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DeskTag</AssemblyName>
     <RootNamespace>DeskTag</RootNamespace>
-    <Version>3.4.0</Version>
     <Product>DeskTag</Product>
     <Description>Windows 桌面标签分类与自动归档工具</Description>
     <ApplicationIcon>Assets\desktag.ico</ApplicationIcon>
-    <!-- 单文件发布配置：复用系统 .NET 8 Desktop Runtime，生成约 200KB 的纯原生单文件 exe -->
+    <!-- 单文件发布配置：复用系统 .NET 8 Desktop Runtime，脱离 24MB WinSDK 投影恢复亚兆级轻量体积 -->
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>false</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

@@ -115,6 +115,20 @@ public partial class MainWindow
         List<MoveRecord> history = _store.Load().History;
         HistoryGrid.ItemsSource = history;
         HistoryEmptyState.Visibility = history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var (batchId, label, count) = _mover.PeekLatestUndoBatch();
+        if (!string.IsNullOrEmpty(batchId) && count > 1)
+        {
+            UndoLatestBatchBtn.Content = $"撤销最近一批 ({count} 项)";
+            UndoLatestBatchBtn.IsEnabled = true;
+            UndoLatestBatchBtn.ToolTip = $"将最近一次「{label}」共 {count} 项一次性退回原位置";
+        }
+        else
+        {
+            UndoLatestBatchBtn.Content = "撤销最近一批";
+            UndoLatestBatchBtn.IsEnabled = count > 0;
+            UndoLatestBatchBtn.ToolTip = "将最近一次批量归档或一键大扫除涉及的全部文件一次性恢复原位";
+        }
     }
 
     private void RefreshPending()
@@ -126,6 +140,117 @@ public partial class MainWindow
     }
 
     private void UndoLatest_Click(object sender, RoutedEventArgs e) => UndoLatest();
+
+    private void UndoLatestBatch_Click(object sender, RoutedEventArgs e)
+    {
+        var (batchId, label, count) = _mover.PeekLatestUndoBatch();
+        if (count == 0)
+        {
+            WpfMessageBox.Show(this, "当前没有可撤销的归档记录。", "撤销提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(batchId) && count > 1)
+        {
+            MessageBoxResult confirm = WpfMessageBox.Show(
+                this,
+                $"确定要整批撤销最近一次「{label}」共 {count} 个项目，并将它们恢复到原位置吗？",
+                "确认整批撤销",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            var (ok, _, _, msg) = _mover.UndoBatch(batchId);
+            StatusBarText.Text = msg;
+            _dropBar.ShowFeedback(msg);
+            if (ok)
+            {
+                _searchService.InvalidateCache();
+                RefreshDesktop();
+                RefreshGlobalSearch();
+                RefreshHistory();
+            }
+            else
+            {
+                WpfMessageBox.Show(this, msg, "整批撤销提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        else
+        {
+            UndoLatest();
+        }
+    }
+
+    private void HistoryGrid_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        HistoryContextMenu.Items.Clear();
+        if (HistoryGrid.SelectedItem is not MoveRecord rec)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        var locateItem = new MenuItem { Header = "在资源管理器中定位" };
+        locateItem.Click += (_, _) =>
+        {
+            string target = rec.Reverted ? rec.SourcePath : rec.DestPath;
+            ShellIntegration.OpenInExplorer(target, selectItem: true);
+        };
+        HistoryContextMenu.Items.Add(locateItem);
+
+        if (!rec.Reverted)
+        {
+            var undoSingle = new MenuItem { Header = $"撤销此条归档（{rec.ItemName}）" };
+            undoSingle.Click += (_, _) =>
+            {
+                var (ok, msg) = _mover.UndoRecord(rec.Id);
+                StatusBarText.Text = msg;
+                if (ok)
+                {
+                    _searchService.InvalidateCache();
+                    RefreshDesktop();
+                    RefreshGlobalSearch();
+                    RefreshHistory();
+                }
+                else
+                {
+                    WpfMessageBox.Show(this, msg, "撤销提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            HistoryContextMenu.Items.Add(undoSingle);
+
+            if (rec.HasBatch)
+            {
+                int batchCount = _store.Load().History.Count(h => !h.Reverted && string.Equals(h.BatchId, rec.BatchId, StringComparison.Ordinal));
+                if (batchCount > 1)
+                {
+                    string batchName = string.IsNullOrWhiteSpace(rec.BatchLabel) ? "同批归档" : rec.BatchLabel;
+                    var undoBatchItem = new MenuItem { Header = $"一键撤销同批全部（{batchName} · {batchCount} 项）" };
+                    undoBatchItem.Click += (_, _) =>
+                    {
+                        if (WpfMessageBox.Show(this, $"确定要将「{batchName}」同批共 {batchCount} 项全部退回原位置吗？", "确认整批撤销", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                        {
+                            return;
+                        }
+                        var (ok, _, _, msg) = _mover.UndoBatch(rec.BatchId);
+                        StatusBarText.Text = msg;
+                        if (ok)
+                        {
+                            _searchService.InvalidateCache();
+                            RefreshDesktop();
+                            RefreshGlobalSearch();
+                            RefreshHistory();
+                        }
+                        else
+                        {
+                            WpfMessageBox.Show(this, msg, "整批撤销提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        }
+                    };
+                    HistoryContextMenu.Items.Add(undoBatchItem);
+                }
+            }
+        }
+    }
 
     private void UndoLatest()
     {

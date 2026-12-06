@@ -31,6 +31,8 @@ public partial class MainWindow
         UpdateRepoBox.Text = string.IsNullOrWhiteSpace(state.UpdateRepoSlug)
             ? UpdateCheckService.DefaultRepoSlug
             : state.UpdateRepoSlug;
+        CurrentVersionHintText.Text =
+            $"当前版本：v{UpdateCheckService.GetCurrentVersionString()}。已默认关联官方仓库 IAHFF/DeskTag，点击即可检测最新 Release 并下载升级。";
         PortableModeCheck.IsChecked = DataStore.IsPortableMode();
 
         ThemeModeCombo.SelectedIndex = state.Theme switch
@@ -187,6 +189,12 @@ public partial class MainWindow
         if (GlobalHotkeyService.TryParseHotkey(Keyboard.Modifiers, key, out uint mods, out uint vk, out string display))
         {
             e.Handled = true;
+            string? conflict = GlobalHotkeyService.FindInternalConflict(GlobalHotkeyService.SearchHotkeyId, mods, vk, _store.Load());
+            if (conflict is not null)
+            {
+                WpfMessageBox.Show(this, $"快捷键 {display} 已被「{conflict}」占用，请换用其他组合键。", "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             HotkeyRecordBox.Text = display;
             _store.Update(s =>
             {
@@ -200,6 +208,12 @@ public partial class MainWindow
 
     private void ResetHotkey_Click(object sender, RoutedEventArgs e)
     {
+        string? conflict = GlobalHotkeyService.FindInternalConflict(GlobalHotkeyService.SearchHotkeyId, GlobalHotkeyService.ModAlt, 0x51, _store.Load());
+        if (conflict is not null)
+        {
+            WpfMessageBox.Show(this, $"默认快捷键 Alt + Q 当前已被「{conflict}」占用，请先调整该项快捷键。", "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         HotkeyRecordBox.Text = "Alt + Q";
         _store.Update(s =>
         {
@@ -289,8 +303,8 @@ public partial class MainWindow
             try
             {
                 _store.ExportBackup(dlg.FileName);
-                StatusBarText.Text = $"配置已导出到：{dlg.FileName}";
-                WpfMessageBox.Show(this, $"配置备份已成功导出到：\n{dlg.FileName}", "导出成功", MessageBoxButton.OK, MessageBoxImage.Information);
+                StatusBarText.Text = $"配置已导出到：{dlg.FileName}（已自动脱敏 API Key）";
+                WpfMessageBox.Show(this, $"配置备份已成功导出到：\n{dlg.FileName}\n\n为保障账号安全，AI 翻译 API Key 已自动脱敏剔除。", "导出成功", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
@@ -323,6 +337,13 @@ public partial class MainWindow
                 WpfMessageBox.Show(this, $"导入失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+    }
+
+    private void OpenLogDirectory_Click(object sender, RoutedEventArgs e)
+    {
+        string logDir = CrashLogger.GetLogDirectory();
+        System.IO.Directory.CreateDirectory(logDir);
+        ShellIntegration.OpenInExplorer(logDir);
     }
 
     private void PortableModeCheck_Click(object sender, RoutedEventArgs e)

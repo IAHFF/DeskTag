@@ -134,6 +134,37 @@ public sealed class GlobalHotkeyService : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// 校验目标热键是否与 DeskTag 内部其他已配置的全局热键冲突（返回冲突项名称，无冲突返回 null）。
+    /// </summary>
+    public static string? FindInternalConflict(
+        int targetHotkeyId,
+        uint modifiers,
+        uint virtualKey,
+        DeskTag.Models.AppDataState state)
+    {
+        if (modifiers == 0 || virtualKey == 0) return null;
+
+        DeskTag.Models.TranslatorSettings tr = state.Translator ?? new DeskTag.Models.TranslatorSettings();
+        var entries = new (int Id, string Name, uint Mods, uint Vk)[]
+        {
+            (SearchHotkeyId, "全局文件检索", state.GlobalHotkeyModifiers, state.GlobalHotkeyVirtualKey),
+            (SelectionTranslateHotkeyId, "划词翻译", tr.SelectionHotkeyModifiers, tr.SelectionHotkeyVirtualKey),
+            (InputTranslateHotkeyId, "输入翻译", tr.InputHotkeyModifiers, tr.InputHotkeyVirtualKey),
+            (OcrTranslateHotkeyId, "截图 OCR 翻译", tr.OcrHotkeyModifiers, tr.OcrHotkeyVirtualKey),
+        };
+
+        foreach (var entry in entries)
+        {
+            if (entry.Id == targetHotkeyId) continue;
+            if (entry.Mods == modifiers && entry.Vk == virtualKey)
+            {
+                return entry.Name;
+            }
+        }
+        return null;
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WmHotKey)

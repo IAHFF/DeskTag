@@ -13,6 +13,7 @@ public partial class App : WpfApp
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        CrashLogger.Install(this);
 
         var store = new DataStore();
         store.EnsureDefaultTags();

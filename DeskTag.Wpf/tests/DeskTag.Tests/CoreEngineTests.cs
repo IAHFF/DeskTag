@@ -613,6 +613,110 @@ public sealed class CoreEngineTests : IDisposable
         Assert.Equal(docsTag.Id, docItem.SelectedTag?.Id);
     }
 
+    [Fact]
+    public void BatchUndo_ShouldRevertAllFilesAcrossTagsInSingleCall()
+    {
+        TagRule workTag = _store.AddTag("工作", Path.Combine(_archive, "Work"));
+        TagRule imgTag = _store.AddTag("图片", Path.Combine(_archive, "Img"));
+
+        string f1 = Path.Combine(_desktop, "a.docx");
+        string f2 = Path.Combine(_desktop, "b.docx");
+        string f3 = Path.Combine(_desktop, "c.png");
+        File.WriteAllText(f1, "1");
+        File.WriteAllText(f2, "2");
+        File.WriteAllText(f3, "3");
+
+        string batchId = Guid.NewGuid().ToString("N");
+        _mover.MoveItems(new[] { f1, f2 }, workTag, batchId: batchId, batchLabel: "一键大扫除");
+        _mover.MoveItems(new[] { f3 }, imgTag, batchId: batchId, batchLabel: "一键大扫除");
+
+        Assert.False(File.Exists(f1));
+        Assert.False(File.Exists(f2));
+        Assert.False(File.Exists(f3));
+
+        var peek = _mover.PeekLatestUndoBatch();
+        Assert.Equal(batchId, peek.BatchId);
+        Assert.Equal("一键大扫除", peek.Label);
+        Assert.Equal(3, peek.Count);
+
+        var (ok, reverted, failed, _) = _mover.UndoLatestBatch();
+        Assert.True(ok);
+        Assert.Equal(3, reverted);
+        Assert.Equal(0, failed);
+        Assert.True(File.Exists(f1));
+        Assert.True(File.Exists(f2));
+        Assert.True(File.Exists(f3));
+    }
+
+    [Fact]
+    public void GlobalSearchCache_AutoInvalidatesOnStoreWriteAndManualRefresh()
+    {
+        string workDir = Path.Combine(_archive, "CacheWork");
+        Directory.CreateDirectory(workDir);
+        TagRule workTag = _store.AddTag("缓存测试", workDir);
+
+        string f1 = Path.Combine(workDir, "first.txt");
+        File.WriteAllText(f1, "1");
+
+        var search = new GlobalSearchService(_store);
+        Assert.Single(search.Search(tagId: workTag.Id));
+
+        // 外部直接向磁盘写入新文件：20 秒内走内存缓存不重复扫盘；手动 forceRefresh / InvalidateCache 后立即立即可见
+        string f2 = Path.Combine(workDir, "second.txt");
+        File.WriteAllText(f2, "2");
+        Assert.Single(search.Search(tagId: workTag.Id));
+
+        search.InvalidateCache();
+        Assert.Equal(2, search.Search(tagId: workTag.Id).Count);
+
+        // 通过 FileMoverService 归档触发 DataStore 落盘，WriteRevision 自增使缓存自动失效
+        string f3 = Path.Combine(_desktop, "third.txt");
+        File.WriteAllText(f3, "3");
+        Assert.True(_mover.MoveItem(f3, workTag).Ok);
+        Assert.Equal(3, search.Search(tagId: workTag.Id).Count);
+    }
+
+    [Fact]
+    public void DataStore_BackupRecovery_RestoresFromBakWhenPrimaryCorrupted()
+    {
+        _store.AddTag("重要项目", Path.Combine(_archive, "Important"));
+        // 触发第二次写入，生成 data.json.bak 快照
+        _store.AddTag("财务报销", Path.Combine(_archive, "Finance"));
+        Assert.True(File.Exists(_store.BackupFilePath));
+
+        // 模拟断电或异常截断损坏主 data.json
+        File.WriteAllText(_store.FilePath, "{corrupted-json!!!");
+
+        AppDataState recovered = _store.Load();
+        Assert.Contains(recovered.Tags, t => t.Name == "重要项目");
+    }
+
+    [Fact]
+    public void GlobalHotkeyService_FindInternalConflict_DetectsDuplicateBindings()
+    {
+        var state = new AppDataState
+        {
+            GlobalHotkeyModifiers = GlobalHotkeyService.ModAlt,
+            GlobalHotkeyVirtualKey = 0x51, // Alt + Q
+            Translator = new TranslatorSettings
+            {
+                SelectionHotkeyModifiers = GlobalHotkeyService.ModAlt,
+                SelectionHotkeyVirtualKey = 0x44, // Alt + D
+                InputHotkeyModifiers = GlobalHotkeyService.ModAlt,
+                InputHotkeyVirtualKey = 0x57, // Alt + W
+                OcrHotkeyModifiers = GlobalHotkeyService.ModAlt,
+                OcrHotkeyVirtualKey = 0x53, // Alt + S
+            },
+        };
+
+        // 自身保持原键不报冲突
+        Assert.Null(GlobalHotkeyService.FindInternalConflict(GlobalHotkeyService.SearchHotkeyId, GlobalHotkeyService.ModAlt, 0x51, state));
+        // 划词翻译试图录成 Alt+Q 时应检出与“全局文件检索”冲突
+        Assert.Equal("全局文件检索", GlobalHotkeyService.FindInternalConflict(GlobalHotkeyService.SelectionTranslateHotkeyId, GlobalHotkeyService.ModAlt, 0x51, state));
+        // 全局检索试图录成 Alt+S 时应检出与“截图 OCR 翻译”冲突
+        Assert.Equal("截图 OCR 翻译", GlobalHotkeyService.FindInternalConflict(GlobalHotkeyService.SearchHotkeyId, GlobalHotkeyService.ModAlt, 0x53, state));
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

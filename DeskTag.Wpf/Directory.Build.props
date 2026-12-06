@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <!-- 统一管理主程序与安装器版本号，避免发版时多处硬编码不一致 -->
+    <Version>3.5.0</Version>
+    <AssemblyVersion>3.5.0.0</AssemblyVersion>
+    <FileVersion>3.5.0.0</FileVersion>
+    <Company>DeskTag</Company>
+    <Copyright>Copyright (c) DeskTag</Copyright>
+  </PropertyGroup>
+</Project>

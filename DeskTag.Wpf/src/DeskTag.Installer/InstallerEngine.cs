@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -14,8 +15,14 @@ public sealed class InstallOptions
     public bool RegisterContextMenu { get; set; } = true;
     public bool LaunchAtStartup { get; set; } = false;
 
+    /// <summary>优先读取已安装的旧版目录方便覆盖升级，否则使用默认的 LocalAppData 目录。</summary>
     public static string GetDefaultInstallDir()
     {
+        string? existing = InstallerEngine.TryGetExistingInstallDir();
+        if (!string.IsNullOrWhiteSpace(existing))
+        {
+            return existing;
+        }
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return Path.Combine(localAppData, "Programs", "DeskTag");
     }
@@ -23,7 +30,8 @@ public sealed class InstallOptions
 
 public static class InstallerEngine
 {
-    private const string PayloadResourceName = "DeskTag.Payload.DeskTag.exe";
+    private const string CompressedPayloadResourceName = "DeskTag.Payload.DeskTag.exe.gz";
+    private const string LegacyPayloadResourceName = "DeskTag.Payload.DeskTag.exe";
     private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskTag";
     private const string StartupRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupValueName = "DeskTag";
@@ -160,19 +168,103 @@ public static class InstallerEngine
         }
     }
 
+    /// <summary>从程序集元数据动态读取当前安装包版本号（与 Directory.Build.props 保持一致）。</summary>
+    public static string GetAppVersionString()
+    {
+        Version? v = Assembly.GetExecutingAssembly().GetName().Version;
+        return v is null ? "3.5.0" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+    }
+
+    /// <summary>检测本机注册表中已存在的 DeskTag 安装路径，便于老用户一键覆盖升级。</summary>
+    public static string? TryGetExistingInstallDir()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(UninstallRegKey);
+            string? loc = key?.GetValue("InstallLocation") as string;
+            if (!string.IsNullOrWhiteSpace(loc) && Directory.Exists(loc))
+            {
+                return loc.Trim();
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>读取内嵌载荷原始体积并加上卸载器体积，返回安装所需的真实字节估算。</summary>
+    public static long GetEstimatedInstallBytes()
+    {
+        long mainBytes = 512 * 1024;
+        try
+        {
+            Assembly asm = Assembly.GetExecutingAssembly();
+            using Stream? brStream = asm.GetManifestResourceStream(CompressedPayloadResourceName);
+            if (brStream is not null && brStream.Length >= 8)
+            {
+                byte[] header = new byte[8];
+                if (brStream.Read(header, 0, 8) == 8)
+                {
+                    long rawLen = BitConverter.ToInt64(header, 0);
+                    if (rawLen > 0) mainBytes = rawLen;
+                }
+            }
+            else
+            {
+                using Stream? rawStream = asm.GetManifestResourceStream(LegacyPayloadResourceName);
+                if (rawStream is not null && rawStream.Length > 0)
+                {
+                    mainBytes = rawStream.Length;
+                }
+            }
+        }
+        catch { }
+
+        long uninstallerBytes = 0;
+        try
+        {
+            string? self = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(self) && File.Exists(self))
+            {
+                uninstallerBytes = new FileInfo(self).Length;
+            }
+        }
+        catch { }
+
+        return mainBytes + uninstallerBytes;
+    }
+
     private static void ExtractPayload(string targetExe)
     {
         Assembly asm = Assembly.GetExecutingAssembly();
-        using Stream? stream = asm.GetManifestResourceStream(PayloadResourceName);
-        if (stream is null)
+        string tmp = targetExe + ".tmp";
+
+        using Stream? gzStream = asm.GetManifestResourceStream(CompressedPayloadResourceName);
+        if (gzStream is not null)
         {
-            throw new InvalidOperationException($"安装包缺少内嵌主程序资源：{PayloadResourceName}");
+            // 跳过前 8 字节原始文件长度头，流式 GZip 解压释放主程序
+            byte[] header = new byte[8];
+            if (gzStream.Read(header, 0, 8) != 8)
+            {
+                throw new InvalidDataException("安装包内嵌 GZip 载荷头损坏");
+            }
+            using (var gzip = new GZipStream(gzStream, CompressionMode.Decompress))
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                gzip.CopyTo(fs);
+            }
+            File.Move(tmp, targetExe, overwrite: true);
+            return;
         }
 
-        string tmp = targetExe + ".tmp";
+        using Stream? rawStream = asm.GetManifestResourceStream(LegacyPayloadResourceName);
+        if (rawStream is null)
+        {
+            throw new InvalidOperationException($"安装包缺少内嵌主程序资源：{CompressedPayloadResourceName}");
+        }
+
         using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            stream.CopyTo(fs);
+            rawStream.CopyTo(fs);
         }
         File.Move(tmp, targetExe, overwrite: true);
     }
@@ -269,10 +361,14 @@ public static class InstallerEngine
 
     private static void RegisterUninstallerEntry(string installDir, string targetExe, string uninstallerPath)
     {
-        long sizeKb = File.Exists(targetExe) ? Math.Max(1, new FileInfo(targetExe).Length / 1024) : 256;
+        long totalBytes = 0;
+        if (File.Exists(targetExe)) totalBytes += new FileInfo(targetExe).Length;
+        if (File.Exists(uninstallerPath)) totalBytes += new FileInfo(uninstallerPath).Length;
+        long sizeKb = Math.Max(1, totalBytes / 1024);
+
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallRegKey);
         key.SetValue("DisplayName", "DeskTag - 桌面标签分类与归档", RegistryValueKind.String);
-        key.SetValue("DisplayVersion", "3.4.0", RegistryValueKind.String);
+        key.SetValue("DisplayVersion", GetAppVersionString(), RegistryValueKind.String);
         key.SetValue("Publisher", "DeskTag", RegistryValueKind.String);
         key.SetValue("InstallLocation", installDir, RegistryValueKind.String);
         key.SetValue("DisplayIcon", targetExe, RegistryValueKind.String);

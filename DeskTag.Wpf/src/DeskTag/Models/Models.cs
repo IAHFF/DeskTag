@@ -106,10 +106,18 @@ public sealed class MoveRecord
     public string ShortcutPath { get; set; } = string.Empty;
     public string CreatedAt { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
     public bool Reverted { get; set; }
+    /// <summary>同一次批量归档或一键大扫除共享的批次 ID，支持一键整批撤销。</summary>
+    public string BatchId { get; set; } = string.Empty;
+    /// <summary>批次来源标签（如“一键大扫除”或“批量归档”）。</summary>
+    public string BatchLabel { get; set; } = string.Empty;
 
+    [JsonIgnore]
+    public bool HasBatch => !string.IsNullOrWhiteSpace(BatchId);
     public string IconPrefix => IsDir ? "📁 " : "📄 ";
     public string DisplayName => $"{IconPrefix}{ItemName}";
-    public string StatusDisplay => Reverted ? "已撤销" : "已归档";
+    public string StatusDisplay => Reverted
+        ? "已撤销"
+        : (string.IsNullOrWhiteSpace(BatchLabel) ? "已归档" : $"已归档 · {BatchLabel}");
 }
 
 /// <summary>因文件被占用而暂存的待迁移任务。</summary>

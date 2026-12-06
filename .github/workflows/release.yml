@@ -29,7 +29,7 @@ jobs:
       - name: Publish lightweight and standalone editions
         shell: pwsh
         run: |
-          # 1. 轻量框架依赖版主程序 + 单文件图形化安装器（约 400KB / 700KB）
+          # 1. 轻量框架依赖版主程序 + GZip 压缩单文件图形化安装器（亚兆级超轻体量）
           dotnet publish ./DeskTag.Wpf/src/DeskTag/DeskTag.csproj -c Release -r win-x64 --self-contained false -o ./DeskTag.Wpf/release
           dotnet publish ./DeskTag.Wpf/src/DeskTag.Installer/DeskTag.Installer.csproj -c Release -r win-x64 --self-contained false -o ./DeskTag.Wpf/release-installer
           Copy-Item ./DeskTag.Wpf/release-installer/DeskTagSetup.exe ./DeskTag.Wpf/release/DeskTagSetup.exe -Force

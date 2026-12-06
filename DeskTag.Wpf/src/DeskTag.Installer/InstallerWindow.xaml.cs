@@ -11,12 +11,28 @@ public partial class InstallerWindow : Window
 {
     private string _installedExePath = string.Empty;
     private bool _finished;
+    private readonly bool _detectedExistingInstall;
+    private readonly string _requiredSpaceText;
 
     public InstallerWindow()
     {
         InitializeComponent();
+        string ver = InstallerEngine.GetAppVersionString();
+        Title = $"DeskTag v{ver} 安装程序";
+        BannerTitleText.Text = $"DeskTag v{ver} 安装向导";
+
+        long requiredBytes = InstallerEngine.GetEstimatedInstallBytes();
+        _requiredSpaceText = FormatRequiredSpace(requiredBytes);
+        _detectedExistingInstall = !string.IsNullOrWhiteSpace(InstallerEngine.TryGetExistingInstallDir());
+
         InstallDirBox.Text = InstallOptions.GetDefaultInstallDir();
         UpdateDiskSpaceHint();
+    }
+
+    private static string FormatRequiredSpace(long bytes)
+    {
+        double mb = bytes / (1024.0 * 1024.0);
+        return mb < 1.0 ? $"约 {Math.Max(1, Math.Round(bytes / 1024.0)):0} KB" : $"约 {mb:F1} MB";
     }
 
     private void InstallDirBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -26,6 +42,7 @@ public partial class InstallerWindow : Window
 
     private void UpdateDiskSpaceHint()
     {
+        string upgradeTag = _detectedExistingInstall ? "（已自动定位旧版安装目录，覆盖升级保留全部配置）" : string.Empty;
         try
         {
             string raw = InstallDirBox.Text.Trim();
@@ -36,14 +53,14 @@ public partial class InstallerWindow : Window
                 if (drive.IsReady)
                 {
                     double freeGb = drive.AvailableFreeSpace / (1024.0 * 1024 * 1024);
-                    DiskSpaceText.Text = $"所需空间：约 1 MB    |    目标磁盘 {drive.Name} 可用空间：{freeGb:F1} GB";
+                    DiskSpaceText.Text = $"所需空间：{_requiredSpaceText}    |    目标磁盘 {drive.Name} 可用空间：{freeGb:F1} GB{upgradeTag}";
                     return;
                 }
             }
         }
         catch { }
 
-        DiskSpaceText.Text = "所需空间：约 1 MB（免管理员权限即可安装）";
+        DiskSpaceText.Text = $"所需空间：{_requiredSpaceText}（免管理员权限即可安装）{upgradeTag}";
     }
 
     private void BrowseBtn_Click(object sender, RoutedEventArgs e)

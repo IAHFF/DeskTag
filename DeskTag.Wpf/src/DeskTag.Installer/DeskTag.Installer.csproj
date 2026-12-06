@@ -9,7 +9,6 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DeskTagSetup</AssemblyName>
     <RootNamespace>DeskTag.Installer</RootNamespace>
-    <Version>3.4.0</Version>
     <Product>DeskTag 安装程序</Product>
     <ApplicationIcon>Assets\desktag-setup.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>
@@ -21,8 +20,52 @@
 
   <ItemGroup>
     <Resource Include="Assets\desktag-setup.ico" />
-    <!-- 将已发布的单文件主程序 DeskTag.exe 嵌入安装器内部，实现纯单文件分发 -->
-    <EmbeddedResource Include="..\..\release\DeskTag.exe" LogicalName="DeskTag.Payload.DeskTag.exe" />
   </ItemGroup>
+
+  <!-- 构建时自动使用 GZip Optimal 压缩 DeskTag.exe（带 8 字节原始长度头），大幅缩小安装器体积 -->
+  <UsingTask TaskName="GZipCompressPayload"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <InputFile ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.IO.Compression" />
+      <Code Type="Fragment" Language="cs">
+        <![CDATA[
+          if (!File.Exists(InputFile))
+          {
+              Log.LogError("找不到待嵌入的主程序文件：{0}，请先发布 DeskTag.csproj。", InputFile);
+              return false;
+          }
+          Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));
+          byte[] raw = File.ReadAllBytes(InputFile);
+          using (var fs = new FileStream(OutputFile, FileMode.Create, FileAccess.Write, FileShare.None))
+          {
+              byte[] lenHeader = BitConverter.GetBytes((long)raw.Length);
+              fs.Write(lenHeader, 0, lenHeader.Length);
+              using (var gzip = new GZipStream(fs, CompressionLevel.Optimal, leaveOpen: true))
+              {
+                  gzip.Write(raw, 0, raw.Length);
+              }
+          }
+        ]]>
+      </Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="CompressDeskTagPayload" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup>
+      <_RawPayloadPath>$(MSBuildProjectDirectory)\..\..\release\DeskTag.exe</_RawPayloadPath>
+      <_CompressedPayloadPath>$(IntermediateOutputPath)DeskTag.exe.gz</_CompressedPayloadPath>
+    </PropertyGroup>
+    <GZipCompressPayload InputFile="$(_RawPayloadPath)" OutputFile="$(_CompressedPayloadPath)" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(_CompressedPayloadPath)" LogicalName="DeskTag.Payload.DeskTag.exe.gz" />
+    </ItemGroup>
+  </Target>
 
 </Project>

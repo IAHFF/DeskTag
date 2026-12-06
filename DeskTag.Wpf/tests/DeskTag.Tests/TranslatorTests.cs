@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Drawing.Text;
 using System.IO;
 using DeskTag.Models;
 using DeskTag.Services;
@@ -89,6 +91,96 @@ public sealed class TranslatorTests
             Assert.Equal("deepseek-chat", loaded.Translator.OpenAiModel);
             Assert.True(loaded.Translator.CsDomainMode);
             Assert.Equal("Ctrl + Alt + D", loaded.Translator.SelectionHotkeyDisplay);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task WindowsOcrService_DirectWinRtCom_ShouldRecognizeRenderedText()
+    {
+        List<(string Tag, string DisplayName)> langs = WindowsOcrService.GetAvailableOcrLanguages();
+        Assert.NotEmpty(langs);
+
+        // 若本机已安装英文 OCR 语言包，则对真实渲染位图执行端到端 WinRT COM 识别验证
+        string? enTag = langs.FirstOrDefault(l => l.Tag.StartsWith("en", StringComparison.OrdinalIgnoreCase)).Tag;
+        if (string.IsNullOrEmpty(enTag)) return;
+
+        using var bmp = new Bitmap(640, 160);
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.White);
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using var font = new Font("Segoe UI", 36, FontStyle.Bold, GraphicsUnit.Pixel);
+            g.DrawString("Hello DeskTag 2026", font, Brushes.Black, new PointF(28, 46));
+        }
+
+        var (ok, text, err) = await WindowsOcrService.RecognizeBitmapAsync(bmp, enTag);
+        Assert.True(ok, err);
+        Assert.Contains("DeskTag", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("2026", text);
+
+        // 若已安装简体中文 OCR 语言包，一并验证中文位图识别与 CJK 空格清洗
+        string? zhTag = langs.FirstOrDefault(l => l.Tag.StartsWith("zh", StringComparison.OrdinalIgnoreCase)).Tag;
+        if (!string.IsNullOrEmpty(zhTag))
+        {
+            using var zhBmp = new Bitmap(640, 160);
+            using (Graphics g = Graphics.FromImage(zhBmp))
+            {
+                g.Clear(Color.White);
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using var font = new Font("Microsoft YaHei UI", 40, FontStyle.Bold, GraphicsUnit.Pixel);
+                g.DrawString("桌面标签归档", font, Brushes.Black, new PointF(40, 44));
+            }
+            var (zhOk, zhText, zhErr) = await WindowsOcrService.RecognizeBitmapAsync(zhBmp, zhTag);
+            Assert.True(zhOk, zhErr);
+            Assert.Contains("桌面", zhText);
+            Assert.Contains("归档", zhText);
+        }
+    }
+
+    [Fact]
+    public void SecretProtector_And_DataStore_ShouldEncryptApiKeyAndSanitizeBackup()
+    {
+        const string fakeKey = "sk-desktag-secret-test-key-987654321";
+        string encrypted = SecretProtector.Protect(fakeKey);
+        Assert.True(SecretProtector.IsProtected(encrypted));
+        Assert.NotEqual(fakeKey, encrypted);
+        // 幂等保护：重复加密密文不应二次嵌套
+        Assert.Equal(encrypted, SecretProtector.Protect(encrypted));
+        Assert.Equal(fakeKey, SecretProtector.Unprotect(encrypted));
+        // 兼容旧版明文
+        Assert.Equal(fakeKey, SecretProtector.Unprotect(fakeKey));
+        // 损坏密文安全降级为空串
+        Assert.Equal(string.Empty, SecretProtector.Unprotect("dpapi:not-valid-base64!!!"));
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "DeskTag_DpapiTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string dataPath = Path.Combine(tempDir, "data.json");
+            string backupPath = Path.Combine(tempDir, "export.json");
+            var store = new DataStore(dataPath);
+            store.AddTag("测试标签", Path.Combine(tempDir, "T1"));
+            store.Update(s => s.Translator.OpenAiApiKey = fakeKey);
+
+            // 1. 磁盘 JSON 中不得出现明文 API Key，而是 dpapi: 密文；读取时自动还原明文
+            string rawDiskJson = File.ReadAllText(dataPath);
+            Assert.DoesNotContain(fakeKey, rawDiskJson);
+            Assert.Contains(SecretProtector.CipherPrefix, rawDiskJson);
+            Assert.Equal(fakeKey, store.Load().Translator.OpenAiApiKey);
+
+            // 2. 导出的分享备份 JSON 必须脱敏剔除 API Key
+            store.ExportBackup(backupPath);
+            string backupJson = File.ReadAllText(backupPath);
+            Assert.DoesNotContain(fakeKey, backupJson);
+            Assert.DoesNotContain(SecretProtector.CipherPrefix, backupJson);
+
+            // 3. 重新导入这份已脱敏的备份，不得覆盖丢失本机已有的 API Key
+            store.ImportBackup(backupPath);
+            Assert.Equal(fakeKey, store.Load().Translator.OpenAiApiKey);
         }
         finally
         {

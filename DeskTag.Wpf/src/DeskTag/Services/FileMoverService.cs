@@ -40,7 +40,7 @@ public sealed class FileMoverService
         _moveAction = customMoveAction ?? MoveFileOrDirectorySafe;
     }
 
-    public MoveResult MoveItem(string sourcePath, TagRule tag, bool fromQueue = false)
+    public MoveResult MoveItem(string sourcePath, TagRule tag, bool fromQueue = false, string? batchId = null, string? batchLabel = null)
     {
         string src = Path.GetFullPath(sourcePath);
         bool isDir = Directory.Exists(src);
@@ -181,6 +181,8 @@ public sealed class FileMoverService
             SourcePath = src,
             DestPath = dest,
             ShortcutPath = shortcutPath,
+            BatchId = batchId ?? string.Empty,
+            BatchLabel = batchLabel ?? string.Empty,
         };
 
         _store.Update(state =>
@@ -203,12 +205,20 @@ public sealed class FileMoverService
         };
     }
 
-    public BatchMoveSummary MoveItems(IEnumerable<string> sourcePaths, TagRule tag)
+    public BatchMoveSummary MoveItems(IEnumerable<string> sourcePaths, TagRule tag, string? batchId = null, string? batchLabel = null)
     {
+        List<string> list = sourcePaths.ToList();
+        string? effectiveBatchId = !string.IsNullOrWhiteSpace(batchId)
+            ? batchId
+            : (list.Count > 1 ? Guid.NewGuid().ToString("N") : null);
+        string? effectiveLabel = !string.IsNullOrWhiteSpace(batchLabel)
+            ? batchLabel
+            : (effectiveBatchId is not null ? "批量归档" : null);
+
         var summary = new BatchMoveSummary();
-        foreach (string path in sourcePaths)
+        foreach (string path in list)
         {
-            MoveResult res = MoveItem(path, tag);
+            MoveResult res = MoveItem(path, tag, batchId: effectiveBatchId, batchLabel: effectiveLabel);
             if (res.Ok) summary.Succeeded.Add(res);
             else if (res.Queued) summary.Queued.Add(res);
             else if (res.Skipped) summary.Skipped.Add(res);
@@ -218,14 +228,23 @@ public sealed class FileMoverService
     }
 
     /// <summary>
-    /// 后台异步批量移动（跨盘搬运大文件/大文件夹时不阻塞 UI 线程，并实时上报进度）。
+    /// 后台异步批量移动（跨盘搬运大文件/大文件夹时不阻塞 UI 线程，并实时上报进度，自动归属同一 BatchId 便于整批撤销）。
     /// </summary>
     public Task<BatchMoveSummary> MoveItemsAsync(
         IReadOnlyList<string> sourcePaths,
         TagRule tag,
         IProgress<MoveProgressInfo>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? batchId = null,
+        string? batchLabel = null)
     {
+        string? effectiveBatchId = !string.IsNullOrWhiteSpace(batchId)
+            ? batchId
+            : (sourcePaths.Count > 1 ? Guid.NewGuid().ToString("N") : null);
+        string? effectiveLabel = !string.IsNullOrWhiteSpace(batchLabel)
+            ? batchLabel
+            : (effectiveBatchId is not null ? "批量归档" : null);
+
         return Task.Run(() =>
         {
             var summary = new BatchMoveSummary();
@@ -236,7 +255,7 @@ public sealed class FileMoverService
                 string path = sourcePaths[i];
                 progress?.Report(new MoveProgressInfo(i + 1, total, Path.GetFileName(path)));
 
-                MoveResult res = MoveItem(path, tag);
+                MoveResult res = MoveItem(path, tag, batchId: effectiveBatchId, batchLabel: effectiveLabel);
                 if (res.Ok) summary.Succeeded.Add(res);
                 else if (res.Queued) summary.Queued.Add(res);
                 else if (res.Skipped) summary.Skipped.Add(res);
@@ -293,6 +312,80 @@ public sealed class FileMoverService
         MoveRecord? latest = _store.Load().History.FirstOrDefault(r => !r.Reverted);
         if (latest is null) return (false, "当前没有可撤销的归档记录");
         return UndoRecord(latest.Id);
+    }
+
+    /// <summary>查询最近一条未撤销记录所属的批次信息（无批次或仅 1 项则返回单个计数）。</summary>
+    public (string BatchId, string Label, int Count) PeekLatestUndoBatch()
+    {
+        List<MoveRecord> history = _store.Load().History;
+        MoveRecord? latest = history.FirstOrDefault(r => !r.Reverted);
+        if (latest is null) return (string.Empty, string.Empty, 0);
+        if (string.IsNullOrWhiteSpace(latest.BatchId)) return (string.Empty, latest.ItemName, 1);
+
+        int count = history.Count(r => !r.Reverted && string.Equals(r.BatchId, latest.BatchId, StringComparison.Ordinal));
+        string label = string.IsNullOrWhiteSpace(latest.BatchLabel) ? "批量归档" : latest.BatchLabel;
+        return (latest.BatchId, label, count);
+    }
+
+    /// <summary>一键撤销同一 BatchId 下的全部未撤销归档记录（例如整次一键大扫除）。</summary>
+    public (bool Ok, int RevertedCount, int FailedCount, string Message) UndoBatch(string batchId)
+    {
+        if (string.IsNullOrWhiteSpace(batchId))
+        {
+            return (false, 0, 0, "无效的批次标识");
+        }
+
+        List<MoveRecord> targets = _store.Load().History
+            .Where(r => !r.Reverted && string.Equals(r.BatchId, batchId, StringComparison.Ordinal))
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            return (false, 0, 0, "该批次下没有可撤销的归档记录");
+        }
+
+        int okCnt = 0;
+        int failCnt = 0;
+        var lastErrors = new List<string>();
+        foreach (MoveRecord rec in targets)
+        {
+            var (ok, msg) = UndoRecord(rec.Id);
+            if (ok) okCnt++;
+            else
+            {
+                failCnt++;
+                if (lastErrors.Count < 3) lastErrors.Add(msg);
+            }
+        }
+
+        if (failCnt == 0)
+        {
+            return (true, okCnt, 0, $"已整批撤销 {okCnt} 项归档并恢复到原位置");
+        }
+        return (okCnt > 0, okCnt, failCnt, $"已整批撤销 {okCnt} 项，{failCnt} 项未能还原：{string.Join("；", lastErrors)}");
+    }
+
+    /// <summary>撤销最近一批归档（若最近操作属多文件批次则整批还原，否则等价于单条撤销）。</summary>
+    public (bool Ok, int RevertedCount, int FailedCount, string Message) UndoLatestBatch()
+    {
+        List<MoveRecord> history = _store.Load().History;
+        MoveRecord? latest = history.FirstOrDefault(r => !r.Reverted);
+        if (latest is null)
+        {
+            return (false, 0, 0, "当前没有可撤销的归档记录");
+        }
+
+        if (!string.IsNullOrWhiteSpace(latest.BatchId))
+        {
+            int count = history.Count(r => !r.Reverted && string.Equals(r.BatchId, latest.BatchId, StringComparison.Ordinal));
+            if (count > 1)
+            {
+                return UndoBatch(latest.BatchId);
+            }
+        }
+
+        var (ok, msg) = UndoRecord(latest.Id);
+        return (ok, ok ? 1 : 0, ok ? 0 : 1, msg);
     }
 
     public List<MoveResult> ProcessPendingTasks()

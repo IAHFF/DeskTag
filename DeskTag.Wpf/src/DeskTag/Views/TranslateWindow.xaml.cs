@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -10,6 +11,7 @@ using WinForms = System.Windows.Forms;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfColor = System.Windows.Media.Color;
 using WpfColorConverter = System.Windows.Media.ColorConverter;
+using WpfControl = System.Windows.Controls.Control;
 using WpfTextBox = System.Windows.Controls.TextBox;
 
 namespace DeskTag.Views;
@@ -42,12 +44,15 @@ public partial class TranslateWindow : Window
     public event Action? OcrRequested;
     public event Action? OpenSettingsRequested;
 
+    private readonly Action<bool> _onThemeChanged;
+
     public TranslateWindow(DataStore store)
     {
         InitializeComponent();
         _store = store;
         ThemeService.ApplyWindowTitleBarTheme(this);
-        ThemeService.ThemeChanged += _ => Dispatcher.BeginInvoke(() => ThemeService.ApplyWindowTitleBarTheme(this));
+        _onThemeChanged = _ => Dispatcher.BeginInvoke(() => ThemeService.ApplyWindowTitleBarTheme(this));
+        ThemeService.ThemeChanged += _onThemeChanged;
 
         InitControlsFromSettings();
     }
@@ -55,6 +60,7 @@ public partial class TranslateWindow : Window
     public void ForceClose()
     {
         _allowClose = true;
+        ThemeService.ThemeChanged -= _onThemeChanged;
         _translateCts?.Cancel();
         _translateCts?.Dispose();
         Close();
@@ -161,33 +167,88 @@ public partial class TranslateWindow : Window
         }
     }
 
-    /// <summary>将翻译窗智能定位在鼠标光标附近，同时自动夹紧在当前屏幕工作区内。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    private const uint MonitorDefaultToNearest = 2;
+    private const int MdtEffectiveDpi = 0;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(NativePoint pt, uint dwFlags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    /// <summary>获取光标所在显示器的有效缩放倍率，解决双屏混合 DPI（如 150% + 100%）定位偏移。</summary>
+    private (double ScaleX, double ScaleY) GetMonitorDpiScale(System.Drawing.Point physicalPoint)
+    {
+        try
+        {
+            IntPtr hMon = MonitorFromPoint(new NativePoint { X = physicalPoint.X, Y = physicalPoint.Y }, MonitorDefaultToNearest);
+            if (hMon != IntPtr.Zero && GetDpiForMonitor(hMon, MdtEffectiveDpi, out uint dx, out uint dy) == 0 && dx > 0 && dy > 0)
+            {
+                return (dx / 96.0, dy / 96.0);
+            }
+        }
+        catch { }
+
+        var source = PresentationSource.FromVisual(this);
+        return (
+            source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0,
+            source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0);
+    }
+
+    /// <summary>将翻译窗智能定位在鼠标光标附近，同时按目标显示器 DPI 自动夹紧在工作区内。</summary>
     private void PositionNearCursor()
     {
         try
         {
             var pt = WinForms.Cursor.Position;
             var screen = WinForms.Screen.FromPoint(pt);
+            var (dpiX, dpiY) = GetMonitorDpiScale(pt);
+
+            // 若当前窗体已有 PresentationSource，则优先用 TransformFromDevice 换算为本窗体 DIP 坐标系，
+            // 在系统 DPI 感知与多屏混合缩放下均能对齐屏幕边界
             var source = PresentationSource.FromVisual(this);
-            double dpiX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-            double dpiY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+            double cursorX, cursorY, workLeft, workTop, workRight, workBottom;
+            if (source?.CompositionTarget is not null)
+            {
+                Matrix fromDevice = source.CompositionTarget.TransformFromDevice;
+                System.Windows.Point c = fromDevice.Transform(new System.Windows.Point(pt.X, pt.Y));
+                System.Windows.Point tl = fromDevice.Transform(new System.Windows.Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
+                System.Windows.Point br = fromDevice.Transform(new System.Windows.Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));
+                cursorX = c.X;
+                cursorY = c.Y;
+                workLeft = tl.X;
+                workTop = tl.Y;
+                workRight = br.X;
+                workBottom = br.Y;
+            }
+            else
+            {
+                cursorX = pt.X / dpiX;
+                cursorY = pt.Y / dpiY;
+                workLeft = screen.WorkingArea.Left / dpiX;
+                workTop = screen.WorkingArea.Top / dpiY;
+                workRight = screen.WorkingArea.Right / dpiX;
+                workBottom = screen.WorkingArea.Bottom / dpiY;
+            }
 
-            double cursorX = pt.X / dpiX;
-            double cursorY = pt.Y / dpiY;
-            double workLeft = screen.WorkingArea.Left / dpiX;
-            double workTop = screen.WorkingArea.Top / dpiY;
-            double workRight = screen.WorkingArea.Right / dpiX;
-            double workBottom = screen.WorkingArea.Bottom / dpiY;
-
+            double winW = ActualWidth > 100 ? ActualWidth : Width;
+            double winH = ActualHeight > 100 ? ActualHeight : Height;
             double desiredLeft = cursorX + 18;
             double desiredTop = cursorY + 18;
 
-            if (desiredLeft + Width > workRight) desiredLeft = cursorX - Width - 14;
-            if (desiredTop + Height > workBottom) desiredTop = workBottom - Height - 12;
+            if (desiredLeft + winW > workRight) desiredLeft = cursorX - winW - 14;
+            if (desiredTop + winH > workBottom) desiredTop = workBottom - winH - 12;
 
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Left = Math.Clamp(desiredLeft, workLeft + 8, Math.Max(workLeft + 8, workRight - Width - 8));
-            Top = Math.Clamp(desiredTop, workTop + 8, Math.Max(workTop + 8, workBottom - Height - 8));
+            Left = Math.Clamp(desiredLeft, workLeft + 8, Math.Max(workLeft + 8, workRight - winW - 8));
+            Top = Math.Clamp(desiredTop, workTop + 8, Math.Max(workTop + 8, workBottom - winH - 8));
         }
         catch { }
     }
@@ -263,6 +324,7 @@ public partial class TranslateWindow : Window
                             if (ct.IsCancellationRequested) return;
                             ui.LatestText = partial;
                             ui.BodyBox.Text = partial;
+                            ui.BodyBox.SetResourceReference(WpfControl.ForegroundProperty, "TextPrimaryBrush");
                             ui.StatusText.Text = "流式生成中...";
                         });
                     },
@@ -277,7 +339,7 @@ public partial class TranslateWindow : Window
                         Interlocked.Increment(ref successCount);
                         ui.LatestText = res.Text;
                         ui.BodyBox.Text = res.Text;
-                        ui.BodyBox.Foreground = (WpfBrush)FindResource("TextPrimaryBrush");
+                        ui.BodyBox.SetResourceReference(WpfControl.ForegroundProperty, "TextPrimaryBrush");
                         ui.StatusText.Text = $"{res.ElapsedMs} ms";
                         ui.CopyBtn.IsEnabled = !string.IsNullOrWhiteSpace(res.Text);
 
@@ -291,7 +353,7 @@ public partial class TranslateWindow : Window
                     {
                         ui.LatestText = string.Empty;
                         ui.BodyBox.Text = $"⚠️ {res.ErrorMessage}";
-                        ui.BodyBox.Foreground = (WpfBrush)FindResource("TextMutedBrush");
+                        ui.BodyBox.SetResourceReference(WpfControl.ForegroundProperty, "TextMutedBrush");
                         ui.StatusText.Text = "失败";
                         ui.CopyBtn.IsEnabled = false;
                     }
@@ -323,37 +385,40 @@ public partial class TranslateWindow : Window
     private Border BuildCsGlossaryCard(List<(string Term, string Explanation)> terms)
     {
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock
+        var titleBlock = new TextBlock
         {
             Text = "💻 计算机专业术语速览",
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (WpfBrush)FindResource("AccentBrush"),
             Margin = new Thickness(0, 0, 0, 5),
-        });
+        };
+        titleBlock.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        panel.Children.Add(titleBlock);
 
         foreach (var (term, explanation) in terms)
         {
-            panel.Children.Add(new TextBlock
+            var termBlock = new TextBlock
             {
                 Text = $"• {term}：{explanation}",
                 FontSize = 12,
-                Foreground = (WpfBrush)FindResource("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(2, 1, 0, 2),
-            });
+            };
+            termBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            panel.Children.Add(termBlock);
         }
 
-        return new Border
+        var border = new Border
         {
-            Background = (WpfBrush)FindResource("AccentSoftBrush"),
-            BorderBrush = (WpfBrush)FindResource("BorderSubtleBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
             Padding = new Thickness(12, 9, 12, 9),
             Margin = new Thickness(0, 0, 0, 8),
             Child = panel,
         };
+        border.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+        border.SetResourceReference(Border.BorderBrushProperty, "BorderSubtleBrush");
+        return border;
     }
 
     private (Border Card, EngineCardUi Ui) BuildEngineCard(string engineId, string engineName)
@@ -374,34 +439,35 @@ public partial class TranslateWindow : Window
             Background = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString(GetEngineAccentHex(engineId))),
         };
         titleStack.Children.Add(dot);
-        titleStack.Children.Add(new TextBlock
+        var titleLabel = new TextBlock
         {
             Text = engineName,
             FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (WpfBrush)FindResource("TextPrimaryBrush"),
             VerticalAlignment = VerticalAlignment.Center,
-        });
+        };
+        titleLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        titleStack.Children.Add(titleLabel);
         Grid.SetColumn(titleStack, 0);
 
         var statusText = new TextBlock
         {
             Text = "翻译中...",
             FontSize = 11,
-            Foreground = (WpfBrush)FindResource("TextMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
         };
+        statusText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
         Grid.SetColumn(statusText, 1);
 
         var copyBtn = new System.Windows.Controls.Button
         {
             Content = "复制",
-            Style = (Style)FindResource("FluentButton"),
             Padding = new Thickness(8, 2, 8, 2),
             FontSize = 11,
             IsEnabled = false,
         };
+        copyBtn.SetResourceReference(StyleProperty, "FluentButton");
         Grid.SetColumn(copyBtn, 2);
 
         headerGrid.Children.Add(titleStack);
@@ -411,11 +477,11 @@ public partial class TranslateWindow : Window
         var phoneticText = new TextBlock
         {
             FontSize = 12,
-            Foreground = (WpfBrush)FindResource("AccentBrush"),
             Visibility = Visibility.Collapsed,
             Margin = new Thickness(0, 0, 0, 4),
             TextWrapping = TextWrapping.Wrap,
         };
+        phoneticText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
 
         var bodyBox = new WpfTextBox
         {
@@ -423,11 +489,12 @@ public partial class TranslateWindow : Window
             IsReadOnly = true,
             BorderThickness = new Thickness(0),
             Background = System.Windows.Media.Brushes.Transparent,
-            Foreground = (WpfBrush)FindResource("TextMutedBrush"),
             FontSize = 13.5,
             TextWrapping = TextWrapping.Wrap,
             Padding = new Thickness(0),
         };
+        bodyBox.SetResourceReference(WpfControl.ForegroundProperty, "TextMutedBrush");
+        bodyBox.SetResourceReference(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, "TextPrimaryBrush");
 
         var ui = new EngineCardUi
         {

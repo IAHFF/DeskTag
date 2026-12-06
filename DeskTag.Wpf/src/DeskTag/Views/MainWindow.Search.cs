@@ -132,7 +132,11 @@ public partial class MainWindow
         _searchDebounceTimer.Start();
     }
 
-    private void RefreshGlobalSearch_Click(object sender, RoutedEventArgs e) => RefreshGlobalSearch();
+    private void RefreshGlobalSearch_Click(object sender, RoutedEventArgs e)
+    {
+        _searchService.InvalidateCache();
+        RefreshGlobalSearch();
+    }
 
     private void GlobalSearchGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
@@ -271,6 +275,7 @@ public partial class MainWindow
             else errors.Add(msg);
         }
 
+        _searchService.InvalidateCache();
         RefreshGlobalSearch();
         RefreshTagStatsAsync();
         StatusBarText.Text = errors.Count == 0

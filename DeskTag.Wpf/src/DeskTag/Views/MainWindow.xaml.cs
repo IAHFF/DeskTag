@@ -261,6 +261,7 @@ public partial class MainWindow : Window
 
     public void RefreshAll()
     {
+        _searchService.InvalidateCache();
         RefreshTags();
         RefreshDesktop();
         RefreshGlobalSearch();

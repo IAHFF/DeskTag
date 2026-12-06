@@ -1,9 +1,11 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using WinForms = System.Windows.Forms;
 using WpfPoint = System.Windows.Point;
@@ -16,6 +18,12 @@ namespace DeskTag.Views;
 /// </summary>
 public partial class ScreenCaptureOverlay : Window
 {
+    private static readonly IntPtr HwndTopmost = new(-1);
+    private const uint SwpShowWindow = 0x0040;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
     private readonly Bitmap _fullScreenBitmap;
     private readonly Rectangle _virtualPixelBounds;
     private bool _isDragging;
@@ -45,11 +53,27 @@ public partial class ScreenCaptureOverlay : Window
                 CopyPixelOperation.SourceCopy);
         }
 
-        // 2. 将窗口覆盖整个 WPF 虚拟桌面区域
+        // 2. 先设置 WPF 逻辑尺寸兜底，并在句柄创建后以物理像素精确铺满虚拟桌面（适配双屏混缩放与负坐标副屏）
         Left = SystemParameters.VirtualScreenLeft;
         Top = SystemParameters.VirtualScreenTop;
         Width = SystemParameters.VirtualScreenWidth;
         Height = SystemParameters.VirtualScreenHeight;
+
+        SourceInitialized += (_, _) =>
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                SetWindowPos(
+                    hwnd,
+                    HwndTopmost,
+                    _virtualPixelBounds.Left,
+                    _virtualPixelBounds.Top,
+                    _virtualPixelBounds.Width,
+                    _virtualPixelBounds.Height,
+                    SwpShowWindow);
+            }
+        };
 
         ScreenImage.Source = ToBitmapSource(_fullScreenBitmap);
         Loaded += (_, _) =>
@@ -118,18 +142,35 @@ public partial class ScreenCaptureOverlay : Window
             return;
         }
 
-        // 将 WPF DIP 坐标精确映射到物理像素坐标
-        double scaleX = _fullScreenBitmap.Width / Math.Max(1.0, ActualWidth);
-        double scaleY = _fullScreenBitmap.Height / Math.Max(1.0, ActualHeight);
-
-        int px = Math.Clamp((int)Math.Round(rect.X * scaleX), 0, _fullScreenBitmap.Width - 1);
-        int py = Math.Clamp((int)Math.Round(rect.Y * scaleY), 0, _fullScreenBitmap.Height - 1);
-        int pw = Math.Clamp((int)Math.Round(rect.Width * scaleX), 1, _fullScreenBitmap.Width - px);
-        int ph = Math.Clamp((int)Math.Round(rect.Height * scaleY), 1, _fullScreenBitmap.Height - py);
-
-        CapturedBitmap = _fullScreenBitmap.Clone(new Rectangle(px, py, pw, ph), PixelFormat.Format32bppArgb);
+        // 通过 PointToScreen 直接映射选区到真实物理像素坐标，兼容多屏混缩放与负坐标副屏
+        Rectangle cropRect = MapDipRectToBitmapRect(rect);
+        CapturedBitmap = _fullScreenBitmap.Clone(cropRect, PixelFormat.Format32bppArgb);
         DialogResult = true;
         Close();
+    }
+
+    private Rectangle MapDipRectToBitmapRect(Rect dipRect)
+    {
+        try
+        {
+            WpfPoint tl = OverlayCanvas.PointToScreen(dipRect.TopLeft);
+            WpfPoint br = OverlayCanvas.PointToScreen(dipRect.BottomRight);
+            int px = Math.Clamp((int)Math.Round(tl.X) - _virtualPixelBounds.Left, 0, _fullScreenBitmap.Width - 1);
+            int py = Math.Clamp((int)Math.Round(tl.Y) - _virtualPixelBounds.Top, 0, _fullScreenBitmap.Height - 1);
+            int pw = Math.Clamp((int)Math.Round(br.X - tl.X), 1, _fullScreenBitmap.Width - px);
+            int ph = Math.Clamp((int)Math.Round(br.Y - tl.Y), 1, _fullScreenBitmap.Height - py);
+            return new Rectangle(px, py, pw, ph);
+        }
+        catch
+        {
+            double scaleX = _fullScreenBitmap.Width / Math.Max(1.0, ActualWidth);
+            double scaleY = _fullScreenBitmap.Height / Math.Max(1.0, ActualHeight);
+            int px = Math.Clamp((int)Math.Round(dipRect.X * scaleX), 0, _fullScreenBitmap.Width - 1);
+            int py = Math.Clamp((int)Math.Round(dipRect.Y * scaleY), 0, _fullScreenBitmap.Height - 1);
+            int pw = Math.Clamp((int)Math.Round(dipRect.Width * scaleX), 1, _fullScreenBitmap.Width - px);
+            int ph = Math.Clamp((int)Math.Round(dipRect.Height * scaleY), 1, _fullScreenBitmap.Height - py);
+            return new Rectangle(px, py, pw, ph);
+        }
     }
 
     private void UpdateMaskRects(Rect sel, bool hasSelection)
@@ -182,12 +223,9 @@ public partial class ScreenCaptureOverlay : Window
         SelectionFrame.Width = sel.Width;
         SelectionFrame.Height = sel.Height;
 
-        // 尺寸标签
-        double scaleX = _fullScreenBitmap.Width / Math.Max(1.0, ActualWidth);
-        double scaleY = _fullScreenBitmap.Height / Math.Max(1.0, ActualHeight);
-        int pw = (int)Math.Round(sel.Width * scaleX);
-        int ph = (int)Math.Round(sel.Height * scaleY);
-        SizeBadgeText.Text = $"{pw} × {ph}";
+        // 尺寸标签（使用真实物理像素宽高）
+        Rectangle pxRect = MapDipRectToBitmapRect(sel);
+        SizeBadgeText.Text = $"{pxRect.Width} × {pxRect.Height}";
         SizeBadge.Visibility = Visibility.Visible;
 
         double badgeTop = sel.Top >= 32 ? sel.Top - 28 : sel.Bottom + 6;

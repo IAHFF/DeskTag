@@ -19,6 +19,7 @@ public sealed class DataStore
 
     private readonly string _filePath;
     private readonly string _mutexName;
+    private long _writeRevision;
 
     public const string PortableMarkerFileName = "desktag.portable";
 
@@ -101,6 +102,8 @@ public sealed class DataStore
     }
 
     public string FilePath => _filePath;
+    /// <summary>每次落盘自增的版本号，用于同一进程内缓存瞬时失效判断（不受文件系统时间戳精度限制）。</summary>
+    public long WriteRevision => Volatile.Read(ref _writeRevision);
 
     public AppDataState Load()
     {
@@ -368,10 +371,14 @@ public sealed class DataStore
         });
     }
 
-    /// <summary>导出当前配置与标签规则到指定 JSON 备份文件。</summary>
+    /// <summary>导出当前配置与标签规则到指定 JSON 备份文件（自动脱敏清空 API Key 防止凭据泄露）。</summary>
     public void ExportBackup(string destinationPath)
     {
         AppDataState snapshot = Load();
+        if (snapshot.Translator is not null)
+        {
+            snapshot.Translator.OpenAiApiKey = string.Empty;
+        }
         string json = JsonSerializer.Serialize(snapshot, JsonOptions);
         File.WriteAllText(destinationPath, json);
     }
@@ -415,7 +422,14 @@ public sealed class DataStore
             }
             if (imported.Translator is not null)
             {
+                string existingLocalKey = state.Translator?.OpenAiApiKey ?? string.Empty;
+                string importedKey = imported.Translator.OpenAiApiKey ?? string.Empty;
                 state.Translator = imported.Translator;
+                // 若导入的备份已脱敏（空 Key）或带跨机无法解密的密文前缀，保留本机已有 API Key 不被覆盖
+                if (string.IsNullOrWhiteSpace(importedKey) || SecretProtector.IsProtected(importedKey))
+                {
+                    state.Translator.OpenAiApiKey = existingLocalKey;
+                }
             }
             state.InitializedDefaults = true;
         });
@@ -615,29 +629,85 @@ public sealed class DataStore
         });
     }
 
+    /// <summary>获取与主数据文件配对的自动容灾备份文件路径（data.json.bak）。</summary>
+    public string BackupFilePath => _filePath + ".bak";
+
     private AppDataState ReadInternal()
     {
-        if (!File.Exists(_filePath))
+        AppDataState? state = TryReadStateFile(_filePath);
+        if (state is null && File.Exists(BackupFilePath))
         {
-            return new AppDataState();
+            // 主配置文件丢失或被异常截断损坏时，自动从 data.json.bak 容灾回退恢复
+            state = TryReadStateFile(BackupFilePath);
+            if (state is not null)
+            {
+                try { File.Copy(BackupFilePath, _filePath, overwrite: true); } catch { }
+            }
         }
+
+        state ??= new AppDataState();
+        if (state.Translator is not null && !string.IsNullOrEmpty(state.Translator.OpenAiApiKey))
+        {
+            state.Translator.OpenAiApiKey = SecretProtector.Unprotect(state.Translator.OpenAiApiKey);
+        }
+        return state;
+    }
+
+    private static AppDataState? TryReadStateFile(string path)
+    {
+        if (!File.Exists(path)) return null;
         try
         {
-            string json = File.ReadAllText(_filePath);
-            return JsonSerializer.Deserialize<AppDataState>(json, JsonOptions) ?? new AppDataState();
+            string json = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            return JsonSerializer.Deserialize<AppDataState>(json, JsonOptions);
         }
         catch
         {
-            return new AppDataState();
+            return null;
         }
     }
 
     private void WriteInternal(AppDataState state)
     {
-        string tmp = _filePath + ".tmp";
-        string json = JsonSerializer.Serialize(state, JsonOptions);
-        File.WriteAllText(tmp, json);
-        File.Move(tmp, _filePath, overwrite: true);
+        // 落盘前仅对序列化副本加密 API Key，避免污染调用方内存中持有的明文状态
+        string? rawKey = state.Translator?.OpenAiApiKey;
+        bool needRestore = state.Translator is not null && !string.IsNullOrEmpty(rawKey) && !SecretProtector.IsProtected(rawKey);
+        try
+        {
+            if (needRestore)
+            {
+                state.Translator!.OpenAiApiKey = SecretProtector.Protect(rawKey);
+            }
+
+            string tmp = _filePath + ".tmp";
+            string json = JsonSerializer.Serialize(state, JsonOptions);
+            File.WriteAllText(tmp, json);
+
+            // 替换主文件前自动留存一份最近完好快照 data.json.bak 用于断电/异常容灾
+            if (File.Exists(_filePath))
+            {
+                try
+                {
+                    var fi = new FileInfo(_filePath);
+                    if (fi.Length > 2)
+                    {
+                        File.Copy(_filePath, BackupFilePath, overwrite: true);
+                    }
+                }
+                catch { }
+            }
+
+            File.Move(tmp, _filePath, overwrite: true);
+            Interlocked.Increment(ref _writeRevision);
+        }
+        finally
+        {
+            if (needRestore && state.Translator is not null)
+            {
+                state.Translator.OpenAiApiKey = rawKey!;
+            }
+        }
     }
 
     private T WithLock<T>(Func<T> action)

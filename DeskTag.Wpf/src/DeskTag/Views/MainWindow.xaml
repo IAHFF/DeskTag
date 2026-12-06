@@ -426,22 +426,33 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                     <TextBlock Text="归档操作审计与一键恢复" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="记录所有已归档的文件与文件夹，支持随时一键退回桌面原位置（快捷键 Ctrl+Z）。"
-                                               FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0"/>
+                                    <TextBlock Text="记录所有已归档的文件与文件夹，支持单条撤销（Ctrl+Z）或一键整批撤回「一键大扫除 / 批量归档」操作。"
+                                               FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                 </StackPanel>
-                                <Button Grid.Column="1"
-                                        Content="撤销最近一次归档"
-                                        Style="{StaticResource PrimaryButton}"
-                                        VerticalAlignment="Center"
-                                        Click="UndoLatest_Click"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="UndoLatestBatchBtn"
+                                            Content="撤销最近一批"
+                                            Style="{StaticResource FluentButton}"
+                                            Margin="0,0,8,0"
+                                            ToolTip="将最近一次批量归档或一键大扫除涉及的全部文件一次性恢复原位"
+                                            Click="UndoLatestBatch_Click"/>
+                                    <Button Content="撤销最近一次归档"
+                                            Style="{StaticResource PrimaryButton}"
+                                            Click="UndoLatest_Click"/>
+                                </StackPanel>
                             </Grid>
                         </Border>
 
                         <Border Grid.Row="1" Style="{StaticResource SurfaceCard}" ClipToBounds="True">
                             <Grid>
-                                <DataGrid x:Name="HistoryGrid" Style="{StaticResource FluentDataGrid}">
+                                <DataGrid x:Name="HistoryGrid"
+                                          Style="{StaticResource FluentDataGrid}"
+                                          ContextMenuOpening="HistoryGrid_ContextMenuOpening">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu x:Name="HistoryContextMenu"/>
+                                    </DataGrid.ContextMenu>
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="时间" Binding="{Binding CreatedAt}" Width="1.5*" MinWidth="110" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
                                         <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="2.0*" MinWidth="120" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
@@ -768,7 +779,7 @@
                                         <Button Grid.Column="6" Content="默认" Style="{StaticResource FluentButton}" Padding="10,4" FontSize="12" Click="ResetTranslatorHotkeys_Click"/>
                                     </Grid>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                         <CheckBox x:Name="CsDomainModeCheck"
                                                   Content="计算机专业模式（CS 术语速览、代码标识符拆词、专业 Prompt）"
                                                   Margin="0,0,16,0"
@@ -777,6 +788,25 @@
                                                   Content="自动合并 PDF/论文硬换行"
                                                   Click="TranslatorOption_Changed"/>
                                     </StackPanel>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="260"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="截图 OCR 语言："
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   FontSize="12"
+                                                   Margin="0,0,8,0"/>
+                                        <ComboBox x:Name="OcrLangCombo"
+                                                  Grid.Column="1"
+                                                  Height="30"
+                                                  VerticalContentAlignment="Center"
+                                                  ToolTip="中英混排或纯英文代码/论文截图时，可手动锁定对应 Windows OCR 语言包以显著提升识别率"
+                                                  SelectionChanged="OcrLangCombo_SelectionChanged"/>
+                                    </Grid>
 
                                     <!-- 免 Key 免费翻译引擎 -->
                                     <TextBlock Text="免 Key 免费引擎（可多选并行对照）"
@@ -849,6 +879,7 @@
                                                      VerticalContentAlignment="Center"
                                                      Padding="8,0"
                                                      Margin="0,0,12,0"
+                                                     ToolTip="本地采用 Windows DPAPI (当前用户) 加密保存，导出配置备份时自动脱敏剔除"
                                                      Background="{DynamicResource BgCanvasBrush}"
                                                      Foreground="{DynamicResource TextPrimaryBrush}"
                                                      BorderBrush="{DynamicResource BorderSubtleBrush}"/>
@@ -962,7 +993,12 @@
                                                 Click="ExportBackup_Click"/>
                                         <Button Content="导入配置恢复..."
                                                 Style="{StaticResource FluentButton}"
+                                                Margin="0,0,8,0"
                                                 Click="ImportBackup_Click"/>
+                                        <Button Content="打开诊断日志目录"
+                                                Style="{StaticResource FluentButton}"
+                                                ToolTip="查看异常兜底日志（logs\crash.log）"
+                                                Click="OpenLogDirectory_Click"/>
                                     </StackPanel>
 
                                     <CheckBox x:Name="PortableModeCheck"
@@ -983,7 +1019,8 @@
                                                FontSize="14"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="当前版本：v3.4.0。已默认关联官方仓库 IAHFF/DeskTag，点击即可检测最新 Release 并下载升级。"
+                                    <TextBlock x:Name="CurrentVersionHintText"
+                                               Text="当前版本：v3.5.0。已默认关联官方仓库 IAHFF/DeskTag，点击即可检测最新 Release 并下载升级。"
                                                FontSize="12"
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                TextWrapping="Wrap"

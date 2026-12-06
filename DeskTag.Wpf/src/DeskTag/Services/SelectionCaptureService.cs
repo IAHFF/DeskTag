@@ -1,5 +1,7 @@
+using System.Collections.Specialized;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using WinClipboard = System.Windows.Clipboard;
 
 namespace DeskTag.Services;
@@ -66,21 +68,83 @@ public static class SelectionCaptureService
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
-    /// <summary>异步捕获当前前台窗口中用户选中的文本；若未选中任何文本则返回空字符串。</summary>
-    public static async Task<string> CaptureSelectedTextAsync()
+    private sealed class ClipboardSnapshot
     {
-        // 备份原剪贴板文本（若原剪贴板是文件/图片等非纯文本内容则不做覆盖式恢复，仅记录文本）
-        bool hadText = false;
-        string? backupText = null;
+        public string? Text { get; init; }
+        public StringCollection? FileDropList { get; init; }
+        public BitmapSource? Image { get; init; }
+        public bool HasAny => Text is not null || FileDropList is not null || Image is not null;
+    }
+
+    private static ClipboardSnapshot CaptureClipboardSnapshot()
+    {
         try
         {
+            if (WinClipboard.ContainsFileDropList())
+            {
+                StringCollection files = WinClipboard.GetFileDropList();
+                var copy = new StringCollection();
+                foreach (string? f in files)
+                {
+                    if (f is not null) copy.Add(f);
+                }
+                if (copy.Count > 0) return new ClipboardSnapshot { FileDropList = copy };
+            }
+
+            if (WinClipboard.ContainsImage())
+            {
+                BitmapSource? img = WinClipboard.GetImage();
+                if (img is not null)
+                {
+                    // 拷贝像素生成独立的 Frozen BitmapSource，防止剪贴板清空后原图像句柄失效
+                    var copy = new WriteableBitmap(img);
+                    copy.Freeze();
+                    return new ClipboardSnapshot { Image = copy };
+                }
+            }
+
             if (WinClipboard.ContainsText())
             {
-                hadText = true;
-                backupText = WinClipboard.GetText();
+                return new ClipboardSnapshot { Text = WinClipboard.GetText() };
             }
         }
         catch { }
+
+        return new ClipboardSnapshot();
+    }
+
+    private static void RestoreClipboardSnapshot(ClipboardSnapshot snapshot, string capturedText)
+    {
+        if (!snapshot.HasAny) return;
+        // 若原剪贴板就是同样一段纯文本，则无需重复写入
+        if (snapshot.Text is not null && string.Equals(snapshot.Text, capturedText, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            if (snapshot.FileDropList is not null)
+            {
+                WinClipboard.SetFileDropList(snapshot.FileDropList);
+            }
+            else if (snapshot.Image is not null)
+            {
+                WinClipboard.SetImage(snapshot.Image);
+            }
+            else if (snapshot.Text is not null)
+            {
+                WinClipboard.SetText(snapshot.Text);
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>异步捕获当前前台窗口中用户选中的文本；若未选中任何文本则返回空字符串。</summary>
+    public static async Task<string> CaptureSelectedTextAsync()
+    {
+        // 备份原剪贴板内容（完整支持纯文本、文件列表与截图图片，尽量无感还原）
+        ClipboardSnapshot snapshot = CaptureClipboardSnapshot();
 
         uint seqBefore = GetClipboardSequenceNumber();
 
@@ -120,15 +184,7 @@ public static class SelectionCaptureService
                 }
             }
 
-            // 若成功抓到文本且原剪贴板为纯文本，则恢复原剪贴板避免打断用户复制内容
-            if (hadText && backupText is not null && !string.Equals(captured, backupText, StringComparison.Ordinal))
-            {
-                try
-                {
-                    WinClipboard.SetText(backupText);
-                }
-                catch { }
-            }
+            RestoreClipboardSnapshot(snapshot, captured);
         }
 
         return captured.Trim();

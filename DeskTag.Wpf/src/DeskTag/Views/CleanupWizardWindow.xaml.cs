@@ -136,6 +136,8 @@ public partial class CleanupWizardWindow : Window
 
         try
         {
+            // 同一次“桌面一键大扫除”即使跨多个目标标签也共用同一 BatchId，方便后续一键整批撤销
+            string cleanupBatchId = Guid.NewGuid().ToString("N");
             foreach (var group in chosen.GroupBy(c => c.SelectedTag!.Id))
             {
                 TagRule tag = group.First().SelectedTag!;
@@ -148,7 +150,12 @@ public partial class CleanupWizardWindow : Window
                     ProgressBarCtrl.Value = (double)current / total * 100.0;
                 });
 
-                BatchMoveSummary summary = await _mover.MoveItemsAsync(paths, tag, progress);
+                BatchMoveSummary summary = await _mover.MoveItemsAsync(
+                    paths,
+                    tag,
+                    progress,
+                    batchId: cleanupBatchId,
+                    batchLabel: "一键大扫除");
                 done += paths.Count;
                 okCnt += summary.Succeeded.Count;
                 queuedCnt += summary.Queued.Count;
@@ -166,7 +173,7 @@ public partial class CleanupWizardWindow : Window
 
             WpfMessageBox.Show(
                 this,
-                $"桌面一键大扫除完成！\n\n结果：{string.Join("，", parts)}。\n如需还原，可随时在主界面按 Ctrl+Z 或前往「归档历史与撤销」一键退回。",
+                $"桌面一键大扫除完成！\n\n结果：{string.Join("，", parts)}。\n如需还原，可在「归档历史与撤销」点击「撤销最近一批」整批退回，或按 Ctrl+Z 逐条撤回。",
                 "大扫除完成",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

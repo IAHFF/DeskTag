@@ -18,33 +18,154 @@ public sealed class GlobalSearchService
         ".git", ".svn", ".hg", "node_modules", ".venv", "venv", "__pycache__", "bin", "obj", ".vs",
     };
 
+    private sealed record SearchIndexCacheEntry(
+        List<GlobalSearchItem> AllItems,
+        List<TagRule> AllTags,
+        DateTime BuiltUtc,
+        long StoreWriteRevision,
+        long FileLength,
+        DateTime FileWriteUtc,
+        bool IncludeSubFolders,
+        int MaxDepth);
+
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(20);
     private readonly DataStore _store;
+    private readonly object _cacheLock = new();
+    private SearchIndexCacheEntry? _cache;
 
     public GlobalSearchService(DataStore store)
     {
         _store = store;
     }
 
+    /// <summary>主动清空短时磁盘索引缓存（归档、删除、编辑备注/副标签或手动刷新时调用）。</summary>
+    public void InvalidateCache()
+    {
+        lock (_cacheLock)
+        {
+            _cache = null;
+        }
+    }
+
     /// <summary>
     /// 按标签、关键词（支持空格多词与拼音首字母）、文件类型执行全局检索。
+    /// 内部维护 20 秒短时索引缓存并在配置变化时自动失效，打字实时过滤 0ms 响应不重复扫盘。
     /// </summary>
     /// <param name="tagId">为 null 或空时检索全部标签；为主标签 ID 时自动聚合其下子标签；为子标签 ID 时精准检索。</param>
     /// <param name="keyword">关键词（支持空格多词与拼音首字母，匹配文件名、备注、路径与标签名）。</param>
     /// <param name="category">文件类型筛选。</param>
     /// <param name="includeSubFolders">是否深入扫描归档文件夹内部的子文件（默认限制最大 3 层防卡顿）。</param>
     /// <param name="maxDepth">深度扫描最大层数。</param>
+    /// <param name="forceRefresh">是否跳过短时缓存强制重新扫描磁盘。</param>
     public List<GlobalSearchItem> Search(
         string? tagId = null,
         string keyword = "",
         FileCategory category = FileCategory.All,
         bool includeSubFolders = false,
-        int maxDepth = 3)
+        int maxDepth = 3,
+        bool forceRefresh = false)
     {
-        List<TagRule> allTags = _store.ListTags();
-        List<TagRule> targetTags = ResolveTargetTags(allTags, tagId);
+        SearchIndexCacheEntry index = GetOrBuildIndex(includeSubFolders, maxDepth, forceRefresh);
+        List<TagRule> targetTags = ResolveTargetTags(index.AllTags, tagId);
         if (targetTags.Count == 0)
         {
             return new List<GlobalSearchItem>();
+        }
+
+        bool filterByTag = !string.IsNullOrWhiteSpace(tagId);
+        HashSet<string>? targetTagIds = filterByTag
+            ? new HashSet<string>(targetTags.Select(t => t.Id), StringComparer.Ordinal)
+            : null;
+
+        // 基于内存快照执行标签、分类、多关键词 + 拼音首字母过滤，并按修改时间倒序输出
+        string kw = keyword.Trim();
+        return index.AllItems
+            .Where(item =>
+            {
+                if (targetTagIds is not null)
+                {
+                    bool hitPhysical = targetTagIds.Contains(item.TagId);
+                    bool hitVirtual = !hitPhysical && item.VirtualTagIds.Any(id => targetTagIds.Contains(id));
+                    if (!hitPhysical && !hitVirtual)
+                    {
+                        return false;
+                    }
+                }
+                if (category != FileCategory.All && item.Category != category)
+                {
+                    return false;
+                }
+                if (!string.IsNullOrEmpty(kw))
+                {
+                    return PinyinHelper.MatchesMultiKeyword(
+                        kw,
+                        item.Name,
+                        item.AllTagsDisplay,
+                        item.Note,
+                        item.FullPath);
+                }
+                return true;
+            })
+            .OrderByDescending(i => i.ModifiedTime)
+            .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private SearchIndexCacheEntry GetOrBuildIndex(bool includeSubFolders, int maxDepth, bool forceRefresh)
+    {
+        long storeRev = _store.WriteRevision;
+        var (fileLen, fileWriteUtc) = GetStoreFileStamp();
+
+        if (!forceRefresh)
+        {
+            lock (_cacheLock)
+            {
+                if (_cache is not null &&
+                    _cache.IncludeSubFolders == includeSubFolders &&
+                    _cache.MaxDepth == maxDepth &&
+                    _cache.StoreWriteRevision == storeRev &&
+                    _cache.FileLength == fileLen &&
+                    _cache.FileWriteUtc == fileWriteUtc &&
+                    (DateTime.UtcNow - _cache.BuiltUtc) < CacheTtl)
+                {
+                    return _cache;
+                }
+            }
+        }
+
+        SearchIndexCacheEntry fresh = BuildFullIndex(includeSubFolders, maxDepth, storeRev, fileLen, fileWriteUtc);
+        lock (_cacheLock)
+        {
+            _cache = fresh;
+        }
+        return fresh;
+    }
+
+    private (long Length, DateTime LastWriteUtc) GetStoreFileStamp()
+    {
+        try
+        {
+            if (File.Exists(_store.FilePath))
+            {
+                var fi = new FileInfo(_store.FilePath);
+                return (fi.Length, fi.LastWriteTimeUtc);
+            }
+        }
+        catch { }
+        return (0, DateTime.MinValue);
+    }
+
+    private SearchIndexCacheEntry BuildFullIndex(
+        bool includeSubFolders,
+        int maxDepth,
+        long storeRev,
+        long fileLen,
+        DateTime fileWriteUtc)
+    {
+        List<TagRule> allTags = _store.ListTags();
+        if (allTags.Count == 0)
+        {
+            return new SearchIndexCacheEntry(new List<GlobalSearchItem>(), allTags, DateTime.UtcNow, storeRev, fileLen, fileWriteUtc, includeSubFolders, maxDepth);
         }
 
         Dictionary<string, string> notesMap = _store.GetAllFileNotesSnapshot();
@@ -56,13 +177,12 @@ public sealed class GlobalSearchService
             StringComparer.OrdinalIgnoreCase);
 
         // 先扫描子标签再扫描主标签，去重时优先归属更精准的子标签
-        List<TagRule> scanOrder = targetTags
+        List<TagRule> scanOrder = allTags
             .OrderByDescending(t => t.IsSubTag)
             .ThenBy(t => t.SortOrder)
             .ToList();
 
         var resultsByPath = new Dictionary<string, GlobalSearchItem>(StringComparer.OrdinalIgnoreCase);
-        var targetTagIds = new HashSet<string>(targetTags.Select(t => t.Id), StringComparer.Ordinal);
 
         // 1. 扫描各标签绑定的真实磁盘目录
         foreach (TagRule tag in scanOrder)
@@ -89,10 +209,6 @@ public sealed class GlobalSearchService
         foreach (MoveRecord rec in _store.Load().History)
         {
             if (rec.Reverted || string.IsNullOrWhiteSpace(rec.DestPath))
-            {
-                continue;
-            }
-            if (!string.IsNullOrWhiteSpace(tagId) && !targetTagIds.Contains(rec.TagId))
             {
                 continue;
             }
@@ -124,14 +240,10 @@ public sealed class GlobalSearchService
             resultsByPath[normDest] = BuildSearchItem(entry, displayTag, notesMap, virtualTagsMap, tagMap);
         }
 
-        // 3. 融合通过“虚拟副标签”命中当前筛选标签的跨目录文件（一文件多标签核心能力）
+        // 3. 融合通过“虚拟副标签”关联的跨目录文件（一文件多标签核心能力）
         foreach (var (normPath, vTagIds) in virtualTagsMap)
         {
             if (resultsByPath.ContainsKey(normPath))
-            {
-                continue;
-            }
-            if (!string.IsNullOrWhiteSpace(tagId) && !vTagIds.Any(id => targetTagIds.Contains(id)))
             {
                 continue;
             }
@@ -152,29 +264,15 @@ public sealed class GlobalSearchService
             resultsByPath[normPath] = BuildSearchItem(entry, ownerTag, notesMap, virtualTagsMap, tagMap);
         }
 
-        // 4. 多关键词 + 拼音首字母 + 分类过滤，并按修改时间倒序输出
-        string kw = keyword.Trim();
-        return resultsByPath.Values
-            .Where(item =>
-            {
-                if (category != FileCategory.All && item.Category != category)
-                {
-                    return false;
-                }
-                if (!string.IsNullOrEmpty(kw))
-                {
-                    return PinyinHelper.MatchesMultiKeyword(
-                        kw,
-                        item.Name,
-                        item.AllTagsDisplay,
-                        item.Note,
-                        item.FullPath);
-                }
-                return true;
-            })
-            .OrderByDescending(i => i.ModifiedTime)
-            .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        return new SearchIndexCacheEntry(
+            resultsByPath.Values.ToList(),
+            allTags,
+            DateTime.UtcNow,
+            storeRev,
+            fileLen,
+            fileWriteUtc,
+            includeSubFolders,
+            maxDepth);
     }
 
     private static TagRule? ResolvePhysicalOwnerTag(string normFilePath, List<TagRule> allTags)

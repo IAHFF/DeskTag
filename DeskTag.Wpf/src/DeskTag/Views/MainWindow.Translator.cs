@@ -15,6 +15,11 @@ namespace DeskTag.Views;
 /// </summary>
 public partial class MainWindow
 {
+    private sealed record OcrLanguageOption(string Tag, string DisplayName)
+    {
+        public override string ToString() => DisplayName;
+    }
+
     private bool _ocrInProgress;
 
     #region 翻译触发入口（划词 / 输入 / 截图 OCR / 文件名与预览）
@@ -34,13 +39,21 @@ public partial class MainWindow
     /// <summary>全局划词翻译热键回调：无感抓取前台选中文本并在光标旁弹出翻译窗。</summary>
     private async void TriggerSelectionTranslateAsync()
     {
-        string selected = await SelectionCaptureService.CaptureSelectedTextAsync();
-        _translateWindow.SetSourceAndTranslate(
-            selected,
-            nearCursor: true,
-            sourceTag: string.IsNullOrWhiteSpace(selected)
-                ? "未检测到选中文本，可直接输入或粘贴翻译"
-                : "来源：全局划词翻译");
+        try
+        {
+            string selected = await SelectionCaptureService.CaptureSelectedTextAsync();
+            _translateWindow.SetSourceAndTranslate(
+                selected,
+                nearCursor: true,
+                sourceTag: string.IsNullOrWhiteSpace(selected)
+                    ? "未检测到选中文本，可直接输入或粘贴翻译"
+                    : "来源：全局划词翻译");
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.LogException("TriggerSelectionTranslateAsync", ex);
+            StatusBarText.Text = $"划词翻译触发异常：{ex.Message}";
+        }
     }
 
     /// <summary>截图 OCR 翻译入口：拉起全屏选区 → Windows 原生 OCR → 弹出翻译窗。</summary>
@@ -81,6 +94,11 @@ public partial class MainWindow
 
             StatusBarText.Text = $"OCR 识别成功（{text.Length} 字符），正在翻译...";
             _translateWindow.SetSourceAndTranslate(text, nearCursor: true, sourceTag: "来源：截图 Windows 原生 OCR");
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.LogException("TriggerOcrTranslateAsync", ex);
+            StatusBarText.Text = $"截图 OCR 异常：{ex.Message}";
         }
         finally
         {
@@ -173,6 +191,14 @@ public partial class MainWindow
         CsDomainModeCheck.IsChecked = cfg.CsDomainMode;
         NormalizeBreaksCheck.IsChecked = cfg.NormalizeLineBreaks;
 
+        List<OcrLanguageOption> ocrOptions = WindowsOcrService.GetAvailableOcrLanguages()
+            .Select(x => new OcrLanguageOption(x.Tag, x.DisplayName))
+            .ToList();
+        OcrLangCombo.ItemsSource = ocrOptions;
+        string savedOcrLang = string.IsNullOrWhiteSpace(cfg.OcrLanguage) ? "auto" : cfg.OcrLanguage;
+        int ocrIdx = ocrOptions.FindIndex(o => string.Equals(o.Tag, savedOcrLang, StringComparison.OrdinalIgnoreCase));
+        OcrLangCombo.SelectedIndex = ocrIdx >= 0 ? ocrIdx : 0;
+
         EngineBingCheck.IsChecked = cfg.EnableBing;
         EngineBingDictCheck.IsChecked = cfg.EnableBingDict;
         EngineGoogleCheck.IsChecked = cfg.EnableGoogle;
@@ -198,6 +224,7 @@ public partial class MainWindow
             t.Enabled = TranslatorEnabledCheck.IsChecked == true;
             t.CsDomainMode = CsDomainModeCheck.IsChecked == true;
             t.NormalizeLineBreaks = NormalizeBreaksCheck.IsChecked == true;
+            t.OcrLanguage = (OcrLangCombo.SelectedItem as OcrLanguageOption)?.Tag ?? "auto";
 
             t.EnableBing = EngineBingCheck.IsChecked == true;
             t.EnableBingDict = EngineBingDictCheck.IsChecked == true;
@@ -231,6 +258,16 @@ public partial class MainWindow
         SaveTranslatorSettingsFromUi();
     }
 
+    private void OcrLangCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        SaveTranslatorSettingsFromUi();
+        if (OcrLangCombo.SelectedItem is OcrLanguageOption opt)
+        {
+            StatusBarText.Text = $"已切换截图 OCR 识别语言：{opt.DisplayName}";
+        }
+    }
+
     private void SaveTranslatorConfigBtn_Click(object sender, RoutedEventArgs e)
     {
         SaveTranslatorSettingsFromUi(reapplyHotkeys: true);
@@ -244,6 +281,12 @@ public partial class MainWindow
         if (GlobalHotkeyService.TryParseHotkey(Keyboard.Modifiers, key, out uint mods, out uint vk, out string display))
         {
             e.Handled = true;
+            string? conflict = GlobalHotkeyService.FindInternalConflict(GlobalHotkeyService.SelectionTranslateHotkeyId, mods, vk, _store.Load());
+            if (conflict is not null)
+            {
+                WpfMessageBox.Show(this, $"快捷键 {display} 已被「{conflict}」占用，请换用其他组合键。", "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             SelHotkeyBox.Text = display;
             _store.Update(s =>
             {
@@ -262,6 +305,12 @@ public partial class MainWindow
         if (GlobalHotkeyService.TryParseHotkey(Keyboard.Modifiers, key, out uint mods, out uint vk, out string display))
         {
             e.Handled = true;
+            string? conflict = GlobalHotkeyService.FindInternalConflict(GlobalHotkeyService.InputTranslateHotkeyId, mods, vk, _store.Load());
+            if (conflict is not null)
+            {
+                WpfMessageBox.Show(this, $"快捷键 {display} 已被「{conflict}」占用，请换用其他组合键。", "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             InputHotkeyBox.Text = display;
             _store.Update(s =>
             {
@@ -280,6 +329,12 @@ public partial class MainWindow
         if (GlobalHotkeyService.TryParseHotkey(Keyboard.Modifiers, key, out uint mods, out uint vk, out string display))
         {
             e.Handled = true;
+            string? conflict = GlobalHotkeyService.FindInternalConflict(GlobalHotkeyService.OcrTranslateHotkeyId, mods, vk, _store.Load());
+            if (conflict is not null)
+            {
+                WpfMessageBox.Show(this, $"快捷键 {display} 已被「{conflict}」占用，请换用其他组合键。", "快捷键冲突", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             OcrHotkeyBox.Text = display;
             _store.Update(s =>
             {

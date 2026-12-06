@@ -21,17 +21,19 @@ public sealed class TranslationService
     private const string EdgeUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0";
 
-    private static readonly HttpClient Http = CreateHttpClient();
+    private static readonly HttpClient Http = CreateHttpClient(TimeSpan.FromSeconds(25));
+    // 大模型长文/本地 Ollama 推理耗时较长，独立使用 120 秒长超时防止流式翻译中途被截断
+    private static readonly HttpClient AiHttp = CreateHttpClient(TimeSpan.FromSeconds(120));
 
     private static readonly SemaphoreSlim BingTokenLock = new(1, 1);
     private static string? _cachedBingToken;
     private static DateTime _bingTokenExpiresAtUtc = DateTime.MinValue;
 
-    private static HttpClient CreateHttpClient()
+    private static HttpClient CreateHttpClient(TimeSpan timeout)
     {
         var client = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(25),
+            Timeout = timeout,
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(EdgeUserAgent);
         return client;
@@ -569,7 +571,7 @@ public sealed class TranslationService
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.OpenAiApiKey.Trim());
         }
 
-        using HttpResponseMessage resp = await Http.SendAsync(
+        using HttpResponseMessage resp = await AiHttp.SendAsync(
             req,
             useStream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
             ct);
@@ -584,6 +586,11 @@ public sealed class TranslationService
         if (useStream)
         {
             var sb = new StringBuilder();
+            // 对高频 SSE token 做 50ms 节流刷新，避免高速模型（200 tok/s）阻塞 WPF UI 线程调度
+            var throttleSw = Stopwatch.StartNew();
+            long lastEmitMs = -100;
+            bool hasPendingEmit = false;
+
             using Stream stream = await resp.Content.ReadAsStreamAsync(ct);
             using var reader = new StreamReader(stream, Encoding.UTF8);
 
@@ -612,7 +619,14 @@ public sealed class TranslationService
                         if (piece.Length > 0)
                         {
                             sb.Append(piece);
-                            onStreamUpdate?.Invoke(sb.ToString());
+                            hasPendingEmit = true;
+                            long nowMs = throttleSw.ElapsedMilliseconds;
+                            if (nowMs - lastEmitMs >= 50)
+                            {
+                                lastEmitMs = nowMs;
+                                hasPendingEmit = false;
+                                onStreamUpdate?.Invoke(sb.ToString());
+                            }
                         }
                     }
                 }
@@ -620,6 +634,11 @@ public sealed class TranslationService
                 {
                     // 忽略非标准心跳分片
                 }
+            }
+
+            if (hasPendingEmit && sb.Length > 0)
+            {
+                onStreamUpdate?.Invoke(sb.ToString());
             }
 
             return new TranslationEngineResult

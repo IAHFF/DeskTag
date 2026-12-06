@@ -56,7 +56,7 @@ public partial class QuickSearchWindow : Window
             List<GlobalSearchItem> fresh = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                return _searchService.Search(includeSubFolders: deep);
+                return _searchService.Search(includeSubFolders: deep, forceRefresh: true);
             }, token);
 
             if (token.IsCancellationRequested) return;
