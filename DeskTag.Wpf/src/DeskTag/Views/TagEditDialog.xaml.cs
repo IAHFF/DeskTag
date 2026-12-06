@@ -74,6 +74,10 @@ public partial class TagEditDialog : Window
                 ConflictPolicy.Overwrite => 2,
                 _ => 0,
             };
+            YearMonthChk.IsChecked = existing.AutoCreateYearMonthSubDir;
+            AutoRuleChk.IsChecked = existing.AutoRuleEnabled;
+            KeywordsTextBox.Text = existing.AutoMatchKeywords;
+            ExtensionsTextBox.Text = existing.AutoMatchExtensions;
 
             if (hasChildren)
             {
@@ -95,11 +99,25 @@ public partial class TagEditDialog : Window
             }
             MoveModeCombo.SelectedIndex = 0;
             ConflictCombo.SelectedIndex = 0;
+            YearMonthChk.IsChecked = false;
+            AutoRuleChk.IsChecked = false;
         }
 
+        UpdateAutoRuleFieldsState();
         _initializing = false;
         TryAutoFillChildDir();
         Loaded += (_, _) => NameTextBox.Focus();
+    }
+
+    private void AutoRuleChk_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateAutoRuleFieldsState();
+    }
+
+    private void UpdateAutoRuleFieldsState()
+    {
+        AutoRuleFieldsPanel.IsEnabled = AutoRuleChk.IsChecked == true;
+        AutoRuleFieldsPanel.Opacity = AutoRuleChk.IsChecked == true ? 1.0 : 0.55;
     }
 
     private void BuildParentOptions(IReadOnlyList<TagRule> rootTags, string? excludeTagId)
@@ -256,6 +274,10 @@ public partial class TagEditDialog : Window
             Color = _selectedColor,
             MoveMode = mode,
             ConflictPolicy = policy,
+            AutoCreateYearMonthSubDir = YearMonthChk.IsChecked == true,
+            AutoRuleEnabled = AutoRuleChk.IsChecked == true,
+            AutoMatchKeywords = KeywordsTextBox.Text.Trim(),
+            AutoMatchExtensions = ExtensionsTextBox.Text.Trim(),
             SortOrder = _existing?.SortOrder ?? 0,
             CreatedAt = _existing?.CreatedAt ?? DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
         };

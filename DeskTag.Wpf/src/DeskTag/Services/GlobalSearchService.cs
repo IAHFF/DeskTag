@@ -1,14 +1,16 @@
 using System.IO;
+using System.Text.RegularExpressions;
 using DeskTag.Models;
 
 namespace DeskTag.Services;
 
 /// <summary>
-/// 全局标签检索服务：跨盘符实时检索所有标签（含主标签聚合其下子标签）绑定的真实目录与归档历史，
+/// 全局标签检索服务：跨盘符实时检索所有标签（含主标签聚合其下子标签及按年-月归档子目录）绑定的真实目录与归档历史，
 /// 让用户即使将文件移动到各盘符深处，也能按标签和关键词秒级找回或打开所在目录。
 /// </summary>
 public sealed class GlobalSearchService
 {
+    private static readonly Regex YearMonthDirRegex = new(@"^\d{4}-\d{2}$", RegexOptions.Compiled);
     private readonly DataStore _store;
 
     public GlobalSearchService(DataStore store)
@@ -68,8 +70,30 @@ public sealed class GlobalSearchService
 
                     string normPath = NormalizePath(entry.FullName);
                     // 如果该子目录本身是另一个子标签的根目录，则不作为父标签的普通内容重复展示
-                    if (entry is DirectoryInfo && !tag.IsSubTag && allTagDirs.Contains(normPath))
+                    if (entry is DirectoryInfo subDirInfo && !tag.IsSubTag && allTagDirs.Contains(normPath))
                     {
+                        continue;
+                    }
+
+                    // 若为按“yyyy-MM”自动创建的年月归档子目录，自动展开扫描其内部文件
+                    if (entry is DirectoryInfo ymDir && YearMonthDirRegex.IsMatch(ymDir.Name))
+                    {
+                        try
+                        {
+                            foreach (FileSystemInfo subEntry in ymDir.EnumerateFileSystemInfos())
+                            {
+                                if (DesktopClassifier.ShouldIgnoreEntry(subEntry.Name, subEntry.FullName))
+                                {
+                                    continue;
+                                }
+                                string subNorm = NormalizePath(subEntry.FullName);
+                                if (!resultsByPath.ContainsKey(subNorm))
+                                {
+                                    resultsByPath[subNorm] = BuildSearchItem(subEntry, tag);
+                                }
+                            }
+                        }
+                        catch { }
                         continue;
                     }
 

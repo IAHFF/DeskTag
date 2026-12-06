@@ -265,6 +265,109 @@ public sealed class CoreEngineTests : IDisposable
         Assert.True(File.Exists(Path.Combine(targetDir, "b.txt")));
     }
 
+    [Fact]
+    public void YearMonthSubDir_MovesIntoYmFolderAndGlobalSearchFindsIt()
+    {
+        string baseDir = Path.Combine(_archive, "Invoices");
+        TagRule tag = _store.AddTag(new TagRule
+        {
+            Name = "发票",
+            TargetDir = baseDir,
+            AutoCreateYearMonthSubDir = true,
+        });
+
+        string src = Path.Combine(_desktop, "滴滴发票.pdf");
+        File.WriteAllText(src, "pdf");
+
+        MoveResult res = _mover.MoveItem(src, tag);
+        Assert.True(res.Ok);
+        string expectedYm = DateTime.Now.ToString("yyyy-MM");
+        string expectedDest = Path.Combine(baseDir, expectedYm, "滴滴发票.pdf");
+        Assert.True(File.Exists(expectedDest));
+
+        // 全局检索应能自动展开 yyyy-MM 子目录并找到该文件
+        var search = new GlobalSearchService(_store);
+        List<GlobalSearchItem> found = search.Search(tagId: tag.Id, keyword: "滴滴");
+        Assert.Single(found);
+        Assert.Equal(expectedDest, found[0].FullPath);
+    }
+
+    [Fact]
+    public void AutoRuleEngine_MatchesKeywordsExtensionsAndRespectsCooldown()
+    {
+        TagRule work = _store.AddTag(new TagRule
+        {
+            Name = "工作",
+            TargetDir = Path.Combine(_archive, "Work"),
+            AutoRuleEnabled = true,
+            AutoMatchExtensions = ".pdf",
+        });
+        TagRule invoice = _store.AddTag(new TagRule
+        {
+            ParentId = work.Id,
+            Name = "发票",
+            TargetDir = Path.Combine(_archive, "Work", "Invoice"),
+            AutoRuleEnabled = true,
+            AutoMatchKeywords = "发票,报销",
+        });
+
+        DateTime now = new(2026, 12, 6, 12, 0, 0);
+        var freshInvoice = new DesktopItem
+        {
+            Name = "打车发票.pdf",
+            FullPath = Path.Combine(_desktop, "打车发票.pdf"),
+            Extension = ".pdf",
+            ModifiedTime = now.AddHours(-2), // 仅 2 小时前修改，未满 24 小时冷却期
+        };
+        var oldInvoice = new DesktopItem
+        {
+            Name = "差旅报销.pdf",
+            FullPath = Path.Combine(_desktop, "差旅报销.pdf"),
+            Extension = ".pdf",
+            ModifiedTime = now.AddHours(-30), // 超过 24 小时冷却期
+        };
+        var desktopShortcut = new DesktopItem
+        {
+            Name = "发票工具.lnk",
+            FullPath = Path.Combine(_desktop, "发票工具.lnk"),
+            Extension = ".lnk",
+            ModifiedTime = now.AddDays(-10),
+        };
+
+        List<TagRule> tags = _store.ListTags();
+        List<RuleMatchResult> matches = AutoRuleEngine.EvaluateDesktopItems(
+            new[] { freshInvoice, oldInvoice, desktopShortcut },
+            tags,
+            cooldownHours: 24,
+            nowOverride: now);
+
+        // 应仅命中 oldInvoice，且优先匹配更精准的子标签 #工作 / 发票，跳过未满冷却期文件与 .lnk 快捷方式
+        Assert.Single(matches);
+        Assert.Equal("差旅报销.pdf", matches[0].Item.Name);
+        Assert.Equal(invoice.Id, matches[0].MatchedTag.Id);
+    }
+
+    [Fact]
+    public void ReorderTag_AndBackupImportExport_WorkCorrectly()
+    {
+        TagRule t1 = _store.AddTag("标签A", Path.Combine(_archive, "A"));
+        TagRule t2 = _store.AddTag("标签B", Path.Combine(_archive, "B"));
+        TagRule t3 = _store.AddTag("标签C", Path.Combine(_archive, "C"));
+
+        // 将 标签C 拖到 标签A 前面
+        Assert.True(_store.ReorderTag(t3.Id, t1.Id));
+        Assert.Equal(new[] { "标签C", "标签A", "标签B" }, _store.ListTags().Select(t => t.Name).ToArray());
+
+        // 导出备份并导入到全新 DataStore 验证恢复
+        string backupPath = Path.Combine(_root, "backup.json");
+        _store.ExportBackup(backupPath);
+
+        var freshStore = new DataStore(Path.Combine(_root, "restored.json"));
+        int importedCount = freshStore.ImportBackup(backupPath);
+        Assert.Equal(3, importedCount);
+        Assert.Equal(new[] { "标签C", "标签A", "标签B" }, freshStore.ListTags().Select(t => t.Name).ToArray());
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

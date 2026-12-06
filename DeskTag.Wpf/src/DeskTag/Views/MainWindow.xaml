@@ -43,7 +43,7 @@
                                Foreground="{DynamicResource TextPrimaryBrush}"/>
 
                     <TextBlock Grid.Row="1"
-                               Text="把桌面文件拖到任意标签，即刻移动到对应目录"
+                               Text="拖文件到标签即归档 · 同级标签可拖拽排序"
                                FontSize="12"
                                Foreground="{DynamicResource TextMutedBrush}"
                                TextWrapping="Wrap"
@@ -428,9 +428,107 @@
                                               Margin="0,0,0,8"
                                               Click="StartupCheck_Click"/>
 
+                                    <CheckBox x:Name="GlobalHotkeyCheck"
+                                              Content="启用全局快捷键 Alt + Q（在任意软件中随时呼出极简文件检索框）"
+                                              Margin="0,0,0,8"
+                                              Click="GlobalHotkeyCheck_Click"/>
+
                                     <CheckBox x:Name="MinimizeToTrayCheck"
                                               Content="关闭主窗口时最小化到系统托盘（推荐，保持后台运行）"
                                               Click="MinimizeToTrayCheck_Click"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 自动归档规则与桌面冷却期卡片 -->
+                            <Border Background="{DynamicResource BgSurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="18,16"
+                                    Margin="0,14,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="自动归档规则与“桌面冷却期”延迟整理"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="在任意标签的「编辑」中配置关键词/后缀规则后，可在此开启自动归档，并设置桌面冷却期避免打扰当天正在编辑的文件。"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,6,0,12"/>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="220"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="180"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock Text="执行模式：" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,0"/>
+                                        <ComboBox x:Name="AutoRuleModeCombo"
+                                                  Grid.Column="1"
+                                                  Height="32"
+                                                  Margin="0,0,16,0"
+                                                  VerticalContentAlignment="Center"
+                                                  SelectionChanged="AutoRuleSettings_Changed">
+                                            <ComboBoxItem Content="关闭自动规则（仅手动贴标签）" Tag="Off"/>
+                                            <ComboBoxItem Content="静默自动归档匹配文件" Tag="AutoMove"/>
+                                            <ComboBoxItem Content="仅托盘气泡提醒（不自动移动）" Tag="NotifyOnly"/>
+                                        </ComboBox>
+
+                                        <TextBlock Grid.Column="2" Text="桌面冷却期：" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,0"/>
+                                        <ComboBox x:Name="CooldownCombo"
+                                                  Grid.Column="3"
+                                                  Height="32"
+                                                  VerticalContentAlignment="Center"
+                                                  SelectionChanged="AutoRuleSettings_Changed">
+                                            <ComboBoxItem Content="0 小时（立即触发）" Tag="0"/>
+                                            <ComboBoxItem Content="1 小时未修改后" Tag="1"/>
+                                            <ComboBoxItem Content="6 小时未修改后" Tag="6"/>
+                                            <ComboBoxItem Content="24 小时未修改后（推荐）" Tag="24"/>
+                                            <ComboBoxItem Content="72 小时未修改后" Tag="72"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Button Content="立即按规则扫描桌面一次"
+                                            Style="{StaticResource FluentButton}"
+                                            HorizontalAlignment="Left"
+                                            Click="RunAutoRulesNow_Click"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 配置备份与便携模式卡片 -->
+                            <Border Background="{DynamicResource BgSurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="18,16"
+                                    Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="配置备份与便携模式（换电脑 / U 盘随身用）"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock x:Name="DataFilePathText"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,6,0,12"/>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                        <Button Content="导出配置备份..."
+                                                Style="{StaticResource FluentButton}"
+                                                Margin="0,0,8,0"
+                                                Click="ExportBackup_Click"/>
+                                        <Button Content="导入配置恢复..."
+                                                Style="{StaticResource FluentButton}"
+                                                Click="ImportBackup_Click"/>
+                                    </StackPanel>
+
+                                    <CheckBox x:Name="PortableModeCheck"
+                                              Content="启用便携模式（将配置文件 data.json 保存在 DeskTag.exe 同目录，适合放入 U 盘随身携带）"
+                                              Click="PortableModeCheck_Click"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

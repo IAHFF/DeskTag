@@ -62,6 +62,14 @@ public sealed class TagRule
     public string Color { get; set; } = "#2563EB";
     public MoveMode MoveMode { get; set; } = MoveMode.Move;
     public ConflictPolicy ConflictPolicy { get; set; } = ConflictPolicy.Rename;
+    /// <summary>是否按当前“年-月”自动创建子目录归档（如 2026-12）。</summary>
+    public bool AutoCreateYearMonthSubDir { get; set; }
+    /// <summary>是否启用针对桌面文件的自动归档规则。</summary>
+    public bool AutoRuleEnabled { get; set; }
+    /// <summary>文件名关键词匹配列表（逗号/分号分隔，如“发票,报销”）。</summary>
+    public string AutoMatchKeywords { get; set; } = string.Empty;
+    /// <summary>文件扩展名匹配列表（逗号/分号分隔，如“.pdf,.zip”）。</summary>
+    public string AutoMatchExtensions { get; set; } = string.Empty;
     public int SortOrder { get; set; }
     public string CreatedAt { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
@@ -118,6 +126,17 @@ public enum ThemeMode
     Dark = 2,
 }
 
+/// <summary>自动归档规则执行模式。</summary>
+public enum AutoRuleMode
+{
+    /// <summary>关闭自动规则。</summary>
+    Off = 0,
+    /// <summary>匹配且满足冷却期后静默自动归档。</summary>
+    AutoMove = 1,
+    /// <summary>仅发送托盘气泡提醒，不自动移动。</summary>
+    NotifyOnly = 2,
+}
+
 /// <summary>应用持久化状态根对象。</summary>
 public sealed class AppDataState
 {
@@ -129,6 +148,12 @@ public sealed class AppDataState
     public bool DropBarCollapsed { get; set; }
     public double? DropBarLeft { get; set; }
     public double? DropBarTop { get; set; }
+    /// <summary>是否启用全局快捷键 Alt+Q 随处呼出极简检索。</summary>
+    public bool GlobalHotkeyEnabled { get; set; } = true;
+    /// <summary>自动归档规则运行模式。</summary>
+    public AutoRuleMode AutoRuleMode { get; set; } = AutoRuleMode.Off;
+    /// <summary>桌面冷却期（小时）：0 表示立即触发，大于 0 表示文件超过该小时数未修改再自动归档。</summary>
+    public int CooldownHours { get; set; } = 0;
     public List<TagRule> Tags { get; set; } = new();
     public List<MoveRecord> History { get; set; } = new();
     public List<PendingTask> PendingTasks { get; set; } = new();

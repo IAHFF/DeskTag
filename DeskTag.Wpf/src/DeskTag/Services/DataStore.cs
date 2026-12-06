@@ -20,16 +20,78 @@ public sealed class DataStore
     private readonly string _filePath;
     private readonly string _mutexName;
 
+    public const string PortableMarkerFileName = "desktag.portable";
+
+    /// <summary>检查当前程序是否处于便携模式（程序同目录存在 desktag.portable 标记文件）。</summary>
+    public static bool IsPortableMode()
+    {
+        string appDir = AppContext.BaseDirectory;
+        return File.Exists(Path.Combine(appDir, PortableMarkerFileName));
+    }
+
+    /// <summary>获取便携模式下的本地数据文件路径。</summary>
+    public static string GetPortableDataPath() => Path.Combine(AppContext.BaseDirectory, "data.json");
+
+    /// <summary>获取默认 AppData 数据文件路径。</summary>
+    public static string GetDefaultAppDataPath()
+    {
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(localAppData, "DeskTag", "data.json");
+    }
+
+    /// <summary>切换便携模式：开启时复制当前配置到程序目录并写入标记文件；关闭时移回 AppData。</summary>
+    public static (bool Ok, string Message) SetPortableMode(bool enable, string currentDataPath)
+    {
+        try
+        {
+            string appDir = AppContext.BaseDirectory;
+            string markerPath = Path.Combine(appDir, PortableMarkerFileName);
+            string portableData = GetPortableDataPath();
+            string appData = GetDefaultAppDataPath();
+
+            if (enable)
+            {
+                File.WriteAllText(markerPath, "DeskTag Portable Mode Marker");
+                if (File.Exists(currentDataPath) &&
+                    !string.Equals(Path.GetFullPath(currentDataPath), Path.GetFullPath(portableData), StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Copy(currentDataPath, portableData, overwrite: true);
+                }
+                return (true, $"已开启便携模式，配置保存在程序目录：{portableData}（重启后完全切换）");
+            }
+            else
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(appData)!);
+                if (File.Exists(portableData))
+                {
+                    File.Copy(portableData, appData, overwrite: true);
+                }
+                if (File.Exists(markerPath))
+                {
+                    File.Delete(markerPath);
+                }
+                return (true, $"已关闭便携模式，配置已同步回：{appData}（重启后完全切换）");
+            }
+        }
+        catch (Exception ex)
+        {
+            return (false, $"切换便携模式失败（当前目录可能无写入权限）：{ex.Message}");
+        }
+    }
+
     public DataStore(string? customFilePath = null)
     {
         if (!string.IsNullOrWhiteSpace(customFilePath))
         {
             _filePath = Path.GetFullPath(customFilePath);
         }
+        else if (IsPortableMode())
+        {
+            _filePath = GetPortableDataPath();
+        }
         else
         {
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            _filePath = Path.Combine(localAppData, "DeskTag", "data.json");
+            _filePath = GetDefaultAppDataPath();
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
@@ -232,8 +294,108 @@ public sealed class DataStore
             existing.Color = updated.Color;
             existing.MoveMode = updated.MoveMode;
             existing.ConflictPolicy = updated.ConflictPolicy;
+            existing.AutoCreateYearMonthSubDir = updated.AutoCreateYearMonthSubDir;
+            existing.AutoRuleEnabled = updated.AutoRuleEnabled;
+            existing.AutoMatchKeywords = updated.AutoMatchKeywords?.Trim() ?? string.Empty;
+            existing.AutoMatchExtensions = updated.AutoMatchExtensions?.Trim() ?? string.Empty;
             existing.SortOrder = updated.SortOrder;
         });
+    }
+
+    public TagRule AddTag(TagRule rule)
+    {
+        TagRule created = AddTag(
+            rule.Name,
+            rule.TargetDir,
+            rule.Color,
+            rule.MoveMode,
+            rule.ConflictPolicy,
+            rule.ParentId);
+
+        created.AutoCreateYearMonthSubDir = rule.AutoCreateYearMonthSubDir;
+        created.AutoRuleEnabled = rule.AutoRuleEnabled;
+        created.AutoMatchKeywords = rule.AutoMatchKeywords?.Trim() ?? string.Empty;
+        created.AutoMatchExtensions = rule.AutoMatchExtensions?.Trim() ?? string.Empty;
+        UpdateTag(created);
+        return created;
+    }
+
+    /// <summary>
+    /// 拖拽调整同级标签排序（主标签之间或同一主标签下的子标签之间）。
+    /// </summary>
+    public bool ReorderTag(string sourceTagId, string targetTagId)
+    {
+        if (string.Equals(sourceTagId, targetTagId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return Update(state =>
+        {
+            TagRule? src = state.Tags.FirstOrDefault(t => t.Id == sourceTagId);
+            TagRule? dst = state.Tags.FirstOrDefault(t => t.Id == targetTagId);
+            if (src is null || dst is null) return false;
+
+            // 仅允许在相同父级（同为主标签或同属一个主标签）下重排顺序
+            if (!string.Equals(src.ParentId ?? string.Empty, dst.ParentId ?? string.Empty, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string parentKey = src.ParentId ?? string.Empty;
+            List<TagRule> siblings = state.Tags
+                .Where(t => string.Equals(t.ParentId ?? string.Empty, parentKey, StringComparison.Ordinal))
+                .OrderBy(t => t.SortOrder)
+                .ThenBy(t => t.CreatedAt)
+                .ToList();
+
+            int srcIdx = siblings.FindIndex(t => t.Id == sourceTagId);
+            int dstIdx = siblings.FindIndex(t => t.Id == targetTagId);
+            if (srcIdx < 0 || dstIdx < 0) return false;
+
+            siblings.RemoveAt(srcIdx);
+            siblings.Insert(dstIdx, src);
+
+            for (int i = 0; i < siblings.Count; i++)
+            {
+                siblings[i].SortOrder = i;
+            }
+            return true;
+        });
+    }
+
+    /// <summary>导出当前配置与标签规则到指定 JSON 备份文件。</summary>
+    public void ExportBackup(string destinationPath)
+    {
+        AppDataState snapshot = Load();
+        string json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        File.WriteAllText(destinationPath, json);
+    }
+
+    /// <summary>从指定 JSON 备份文件导入标签配置与设置（校验格式合法性后原子写入）。</summary>
+    public int ImportBackup(string sourcePath)
+    {
+        string json = File.ReadAllText(sourcePath);
+        AppDataState? imported = JsonSerializer.Deserialize<AppDataState>(json, JsonOptions);
+        if (imported is null || imported.Tags is null)
+        {
+            throw new InvalidDataException("备份文件格式无效或不包含 DeskTag 配置数据");
+        }
+
+        Update(state =>
+        {
+            state.Tags = imported.Tags;
+            state.Theme = imported.Theme;
+            state.ShowDropBarOnStart = imported.ShowDropBarOnStart;
+            state.MinimizeToTrayOnClose = imported.MinimizeToTrayOnClose;
+            state.DropBarAutoHide = imported.DropBarAutoHide;
+            state.GlobalHotkeyEnabled = imported.GlobalHotkeyEnabled;
+            state.AutoRuleMode = imported.AutoRuleMode;
+            state.CooldownHours = imported.CooldownHours;
+            state.InitializedDefaults = true;
+        });
+
+        return imported.Tags.Count;
     }
 
     /// <summary>删除标签；若删除的是主标签，其下子标签将安全提升为主标签以免丢失映射。</summary>

@@ -43,14 +43,45 @@
         </ComboBox>
 
         <TextBlock Text="目标目录存在同名项时" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6"/>
-        <ComboBox x:Name="ConflictCombo" Height="34" Margin="0,0,0,10" VerticalContentAlignment="Center">
+        <ComboBox x:Name="ConflictCombo" Height="34" Margin="0,0,0,12" VerticalContentAlignment="Center">
             <ComboBoxItem Content="自动重命名（例如 报告 (1).docx）" Tag="Rename"/>
             <ComboBoxItem Content="跳过不移动" Tag="Skip"/>
             <ComboBoxItem Content="覆盖目标同名项" Tag="Overwrite"/>
         </ComboBox>
 
+        <CheckBox x:Name="YearMonthChk"
+                  Content="按“年-月”自动建子目录归档（例如 2026-12）"
+                  Margin="0,0,0,10"/>
+
+        <Border Background="{DynamicResource BgSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12,10"
+                Margin="0,0,0,12">
+            <StackPanel>
+                <CheckBox x:Name="AutoRuleChk"
+                          Content="启用桌面自动归档规则（配合设置页自动规则/冷却期生效）"
+                          FontWeight="SemiBold"
+                          Margin="0,0,0,8"
+                          Click="AutoRuleChk_Click"/>
+                <StackPanel x:Name="AutoRuleFieldsPanel">
+                    <TextBlock Text="文件名关键词（逗号分隔，如：发票,报销,作业）"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,0,0,4"/>
+                    <TextBox x:Name="KeywordsTextBox" Style="{StaticResource FluentTextBox}" Margin="0,0,0,8"/>
+                    <TextBlock Text="文件后缀名（逗号分隔，如：.pdf,.zip,.docx）"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,0,0,4"/>
+                    <TextBox x:Name="ExtensionsTextBox" Style="{StaticResource FluentTextBox}"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
         <TextBlock Text="提示：若目标目录尚未创建，首次贴标签归档时会自动创建。"
-                   FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,18"/>
+                   FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,14"/>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
             <Button Content="取消" Style="{StaticResource FluentButton}" Margin="0,0,8,0" IsCancel="True" Click="Cancel_Click"/>

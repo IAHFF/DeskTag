@@ -36,21 +36,29 @@ public partial class MainWindow : Window
         public override string ToString() => Label;
     }
 
+    private const string TagReorderFormat = "DeskTag.TagReorder";
+
     private readonly DataStore _store;
     private readonly FileMoverService _mover;
     private readonly GlobalSearchService _searchService;
     private readonly string _desktopDir;
     private readonly FloatingDropBar _dropBar;
+    private readonly QuickSearchWindow _quickSearchWindow;
+    private readonly GlobalHotkeyService _hotkeyService = new();
     private readonly Dictionary<FileCategory, ToggleButton> _categoryButtons = new();
 
     private FileSystemWatcher? _watcher;
     private readonly DispatcherTimer _debounceTimer;
     private readonly DispatcherTimer _pendingTimer;
+    private readonly DispatcherTimer _autoRuleTimer;
     private WinForms.NotifyIcon? _trayIcon;
 
     private List<DesktopItem> _allDesktopItems = new();
     private FileCategory _selectedCategory = FileCategory.All;
     private WpfPoint _dragStartPoint;
+    private WpfPoint _tagDragStartPoint;
+    private string? _draggingTagId;
+    private readonly HashSet<string> _notifiedAutoPaths = new(StringComparer.OrdinalIgnoreCase);
     private bool _reallyQuit;
     private bool _updatingSearchFilters;
     private bool _loadingSettings;
@@ -77,18 +85,26 @@ public partial class MainWindow : Window
             initState.DropBarCollapsed,
             initState.DropBarAutoHide);
 
+        _quickSearchWindow = new QuickSearchWindow(_searchService);
+
         ThemeService.ThemeChanged += _ => Dispatcher.BeginInvoke(RefreshTags);
 
-        _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _debounceTimer.Tick += (_, _) =>
         {
             _debounceTimer.Stop();
             RefreshDesktop();
+            EvaluateAutoRulesAsync(manualTrigger: false);
         };
 
         _pendingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _pendingTimer.Tick += (_, _) => RetryPendingSilent();
         _pendingTimer.Start();
+
+        // 每 60 秒定期检查满足“桌面冷却期”的文件并执行自动规则
+        _autoRuleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
+        _autoRuleTimer.Tick += (_, _) => EvaluateAutoRulesAsync(manualTrigger: false);
+        _autoRuleTimer.Start();
 
         BuildCategoryPills();
         BuildGlobalCategoryFilter();
@@ -99,6 +115,15 @@ public partial class MainWindow : Window
 
         StatusBarText.Text = $"正在监测桌面：{_desktopDir}";
         DesktopDirText.Text = $"当前监测桌面目录：{_desktopDir}";
+        DataFilePathText.Text = $"当前配置文件位置：{_store.FilePath}";
+
+        SourceInitialized += (_, _) =>
+        {
+            if (_store.Load().GlobalHotkeyEnabled)
+            {
+                _hotkeyService.Register(this, OpenQuickSearch);
+            }
+        };
 
         if (initState.ShowDropBarOnStart)
         {
@@ -166,6 +191,7 @@ public partial class MainWindow : Window
     {
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("打开 DeskTag 主窗口", null, (_, _) => Dispatcher.Invoke(ShowAndActivate));
+        menu.Items.Add("全局快速检索 (Alt+Q)", null, (_, _) => Dispatcher.Invoke(OpenQuickSearch));
         menu.Items.Add("显示 / 隐藏桌面悬浮拖拽栏", null, (_, _) => Dispatcher.Invoke(ToggleDropBar));
         menu.Items.Add("撤销最近一次归档", null, (_, _) => Dispatcher.Invoke(UndoLatest));
         menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -207,12 +233,30 @@ public partial class MainWindow : Window
         DropBarAutoHideCheck.IsChecked = state.DropBarAutoHide;
         MinimizeToTrayCheck.IsChecked = state.MinimizeToTrayOnClose;
         StartupCheck.IsChecked = ShellIntegration.IsStartupEnabled();
+        GlobalHotkeyCheck.IsChecked = state.GlobalHotkeyEnabled;
+        PortableModeCheck.IsChecked = DataStore.IsPortableMode();
+
         ThemeModeCombo.SelectedIndex = state.Theme switch
         {
             ThemeMode.Light => 1,
             ThemeMode.Dark => 2,
             _ => 0,
         };
+        AutoRuleModeCombo.SelectedIndex = state.AutoRuleMode switch
+        {
+            AutoRuleMode.AutoMove => 1,
+            AutoRuleMode.NotifyOnly => 2,
+            _ => 0,
+        };
+        CooldownCombo.SelectedIndex = state.CooldownHours switch
+        {
+            1 => 1,
+            6 => 2,
+            24 => 3,
+            72 => 4,
+            _ => 0,
+        };
+
         _loadingSettings = false;
         RefreshContextMenuStatus();
     }
@@ -386,8 +430,30 @@ public partial class MainWindow : Window
             Child = grid,
         };
 
+        card.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            _tagDragStartPoint = e.GetPosition(null);
+            _draggingTagId = tag.Id;
+        };
+
+        card.PreviewMouseMove += (_, e) =>
+        {
+            if (e.LeftButton != MouseButtonState.Pressed || _draggingTagId != tag.Id) return;
+            WpfPoint current = e.GetPosition(null);
+            if (Math.Abs(current.X - _tagDragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(current.Y - _tagDragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+            {
+                return;
+            }
+
+            _draggingTagId = null;
+            var dragData = new WpfDataObject(TagReorderFormat, tag.Id);
+            WpfDragDrop.DoDragDrop(card, dragData, WpfDragDropEffects.Move);
+        };
+
         card.MouseLeftButtonUp += (_, _) =>
         {
+            _draggingTagId = null;
             List<string> selected = GetSelectedDesktopPaths();
             if (selected.Count > 0)
             {
@@ -401,7 +467,16 @@ public partial class MainWindow : Window
 
         card.DragEnter += (_, e) =>
         {
-            if (e.Data.GetDataPresent(WpfDataFormats.FileDrop))
+            if (e.Data.GetDataPresent(TagReorderFormat))
+            {
+                e.Effects = WpfDragDropEffects.Move;
+                card.BorderBrush = accentBrush;
+                card.BorderThickness = new Thickness(1.8);
+                hintText.Text = "松手调整标签排序";
+                hintText.Foreground = accentBrush;
+                e.Handled = true;
+            }
+            else if (e.Data.GetDataPresent(WpfDataFormats.FileDrop))
             {
                 e.Effects = WpfDragDropEffects.Move;
                 card.Background = dragBg;
@@ -428,6 +503,18 @@ public partial class MainWindow : Window
             hintText.Text = "拖入文件/文件夹到此归档";
             hintText.Foreground = mutedBrush;
 
+            if (e.Data.GetDataPresent(TagReorderFormat) &&
+                e.Data.GetData(TagReorderFormat) is string sourceTagId)
+            {
+                if (_store.ReorderTag(sourceTagId, tag.Id))
+                {
+                    RefreshTags();
+                    StatusBarText.Text = "已调整标签排序";
+                }
+                e.Handled = true;
+                return;
+            }
+
             if (e.Data.GetDataPresent(WpfDataFormats.FileDrop) &&
                 e.Data.GetData(WpfDataFormats.FileDrop) is string[] files &&
                 files.Length > 0)
@@ -439,7 +526,7 @@ public partial class MainWindow : Window
 
         wrapper.Children.Add(card);
 
-        // 卡片下方轻量操作条（主标签额外提供“+子标签”入口）
+        // 卡片下方轻量操作条（主标签额外提供“+子”入口；展示年月/自动规则标记）
         var opRow = new Grid { Margin = new Thickness(4, 4, 2, 0) };
         opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -447,12 +534,16 @@ public partial class MainWindow : Window
         opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         opRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var badges = new List<string> { tag.ModeDisplay };
+        if (tag.AutoCreateYearMonthSubDir) badges.Add("年月");
+        if (tag.AutoRuleEnabled) badges.Add("自动");
         var modeText = new TextBlock
         {
-            Text = tag.ModeDisplay,
+            Text = string.Join("·", badges),
             FontSize = 11,
             Foreground = (WpfBrush)FindResource("TextMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
         };
         opRow.Children.Add(modeText);
 
@@ -713,7 +804,7 @@ public partial class MainWindow : Window
             TagRule r = dlg.ResultTag;
             try
             {
-                _store.AddTag(r.Name, r.TargetDir, r.Color, r.MoveMode, r.ConflictPolicy, r.ParentId);
+                _store.AddTag(r);
                 RefreshTags();
                 RefreshGlobalSearch();
                 StatusBarText.Text = $"已创建标签 #{r.Name} → {r.TargetDir}";
@@ -1017,6 +1108,200 @@ public partial class MainWindow : Window
         _store.Update(s => s.MinimizeToTrayOnClose = minToTray);
     }
 
+    private void GlobalHotkeyCheck_Click(object sender, RoutedEventArgs e)
+    {
+        bool enable = GlobalHotkeyCheck.IsChecked == true;
+        _store.Update(s => s.GlobalHotkeyEnabled = enable);
+        if (enable)
+        {
+            bool ok = _hotkeyService.Register(this, OpenQuickSearch);
+            StatusBarText.Text = ok ? "已启用全局快捷键 Alt + Q" : "注册全局快捷键 Alt + Q 失败（可能被其他软件占用）";
+            if (!ok)
+            {
+                WpfMessageBox.Show(this, "快捷键 Alt + Q 可能被其他软件占用，暂时无法注册。", "快捷键提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        else
+        {
+            _hotkeyService.Unregister();
+            StatusBarText.Text = "已关闭全局快捷键 Alt + Q";
+        }
+    }
+
+    private void AutoRuleSettings_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        AutoRuleMode mode = AutoRuleModeCombo.SelectedIndex switch
+        {
+            1 => AutoRuleMode.AutoMove,
+            2 => AutoRuleMode.NotifyOnly,
+            _ => AutoRuleMode.Off,
+        };
+        int cooldown = CooldownCombo.SelectedIndex switch
+        {
+            1 => 1,
+            2 => 6,
+            3 => 24,
+            4 => 72,
+            _ => 0,
+        };
+        _store.Update(s =>
+        {
+            s.AutoRuleMode = mode;
+            s.CooldownHours = cooldown;
+        });
+        StatusBarText.Text = $"已更新自动归档设置（冷却期：{cooldown} 小时）";
+    }
+
+    private void RunAutoRulesNow_Click(object sender, RoutedEventArgs e)
+    {
+        EvaluateAutoRulesAsync(manualTrigger: true);
+    }
+
+    /// <summary>评估桌面文件是否命中自动归档规则及冷却期，按模式自动移动或气泡提醒。</summary>
+    private async void EvaluateAutoRulesAsync(bool manualTrigger)
+    {
+        if (_isMovingBatch) return;
+        AppDataState state = _store.Load();
+        if (state.AutoRuleMode == AutoRuleMode.Off)
+        {
+            if (manualTrigger)
+            {
+                WpfMessageBox.Show(this, "当前自动归档规则处于关闭状态，请先在上方选择“静默自动归档”或“仅托盘气泡提醒”。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            return;
+        }
+
+        List<DesktopItem> items = DesktopClassifier.ScanDesktop(_desktopDir);
+        List<TagRule> tags = _store.ListTags();
+        List<RuleMatchResult> matches = AutoRuleEngine.EvaluateDesktopItems(items, tags, state.CooldownHours);
+
+        if (matches.Count == 0)
+        {
+            if (manualTrigger)
+            {
+                StatusBarText.Text = "扫描完成：当前桌面没有命中规则且满足冷却期的项目";
+            }
+            return;
+        }
+
+        if (state.AutoRuleMode == AutoRuleMode.NotifyOnly)
+        {
+            List<RuleMatchResult> fresh = manualTrigger
+                ? matches
+                : matches.Where(m => _notifiedAutoPaths.Add(m.Item.FullPath)).ToList();
+
+            if (fresh.Count > 0)
+            {
+                string preview = string.Join("、", fresh.Take(3).Select(m => m.Item.Name));
+                _trayIcon?.ShowBalloonTip(
+                    3500,
+                    "DeskTag 整理提醒",
+                    $"检测到 {fresh.Count} 项命中自动规则（{preview}），可打开主窗口或浮窗一键归档。",
+                    WinForms.ToolTipIcon.Info);
+                StatusBarText.Text = $"自动规则提醒：{fresh.Count} 项满足归档条件";
+            }
+            return;
+        }
+
+        // AutoMove：按目标标签分组后台异步归档
+        _isMovingBatch = true;
+        int movedTotal = 0;
+        try
+        {
+            foreach (var group in matches.GroupBy(m => m.MatchedTag.Id))
+            {
+                TagRule tag = group.First().MatchedTag;
+                List<string> paths = group.Select(m => m.Item.FullPath).ToList();
+                BatchMoveSummary summary = await _mover.MoveItemsAsync(paths, tag);
+                movedTotal += summary.Succeeded.Count;
+            }
+
+            if (movedTotal > 0)
+            {
+                RefreshDesktop();
+                RefreshGlobalSearch();
+                RefreshHistory();
+                RefreshPending();
+                string msg = $"自动规则已归档 {movedTotal} 个桌面项目";
+                StatusBarText.Text = msg;
+                _dropBar.ShowFeedback(msg);
+            }
+        }
+        finally
+        {
+            _isMovingBatch = false;
+        }
+    }
+
+    private void ExportBackup_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出 DeskTag 配置备份",
+            Filter = "DeskTag 备份文件 (*.json)|*.json",
+            FileName = $"DeskTag_Backup_{DateTime.Now:yyyyMMdd}.json",
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            try
+            {
+                _store.ExportBackup(dlg.FileName);
+                StatusBarText.Text = $"配置已导出到：{dlg.FileName}";
+                WpfMessageBox.Show(this, $"配置备份已成功导出到：\n{dlg.FileName}", "导出成功", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                WpfMessageBox.Show(this, $"导出失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+    }
+
+    private void ImportBackup_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择要恢复的 DeskTag 配置备份",
+            Filter = "DeskTag 备份文件 (*.json)|*.json",
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            try
+            {
+                int count = _store.ImportBackup(dlg.FileName);
+                AppDataState state = _store.Load();
+                ThemeService.ApplyTheme(state.Theme);
+                LoadSettingsUi();
+                RefreshAll();
+                StatusBarText.Text = $"已成功导入 {count} 个标签配置";
+                WpfMessageBox.Show(this, $"已成功恢复 {count} 个标签及设置！", "导入成功", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                WpfMessageBox.Show(this, $"导入失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+    }
+
+    private void PortableModeCheck_Click(object sender, RoutedEventArgs e)
+    {
+        bool enable = PortableModeCheck.IsChecked == true;
+        var (ok, msg) = DataStore.SetPortableMode(enable, _store.FilePath);
+        if (!ok)
+        {
+            PortableModeCheck.IsChecked = !enable;
+            WpfMessageBox.Show(this, msg, "便携模式", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        StatusBarText.Text = msg;
+        WpfMessageBox.Show(this, msg, "便携模式", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OpenQuickSearch()
+    {
+        _quickSearchWindow.ShowAndFocus();
+    }
+
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key == Key.F5)
@@ -1081,8 +1366,11 @@ public partial class MainWindow : Window
     private void QuitApp()
     {
         _reallyQuit = true;
+        _hotkeyService.Dispose();
         _watcher?.Dispose();
         _pendingTimer.Stop();
+        _autoRuleTimer.Stop();
+        _quickSearchWindow.Close();
         _dropBar.Close();
         if (_trayIcon is not null)
         {
@@ -1101,13 +1389,16 @@ public partial class MainWindow : Window
             _trayIcon?.ShowBalloonTip(
                 2000,
                 "DeskTag",
-                "已最小化到系统托盘，悬浮拖拽栏与右键归档继续生效。",
+                "已最小化到系统托盘，悬浮拖拽栏、右键归档与 Alt+Q 检索继续生效。",
                 WinForms.ToolTipIcon.Info);
             return;
         }
 
+        _hotkeyService.Dispose();
         _watcher?.Dispose();
         _pendingTimer.Stop();
+        _autoRuleTimer.Stop();
+        _quickSearchWindow.Close();
         _dropBar.Close();
         if (_trayIcon is not null)
         {

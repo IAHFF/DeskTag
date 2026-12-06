@@ -56,7 +56,11 @@ public sealed class FileMoverService
             return new MoveResult { SourcePath = src, Skipped = true, Message = $"已跳过系统或临时文件：{name}" };
         }
 
-        string targetDir = Path.GetFullPath(tag.TargetDir);
+        string baseTargetDir = Path.GetFullPath(tag.TargetDir);
+        // 若标签启用了“按年-月自动建子目录”，则自动归档到 <TargetDir>\yyyy-MM\
+        string targetDir = tag.AutoCreateYearMonthSubDir
+            ? Path.Combine(baseTargetDir, DateTime.Now.ToString("yyyy-MM"))
+            : baseTargetDir;
         try
         {
             Directory.CreateDirectory(targetDir);
