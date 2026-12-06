@@ -81,6 +81,11 @@ public static class ThemeService
                 SetBrush(res, "DangerBgBrush", "#3B171B");
                 SetBrush(res, "DangerBorderBrush", "#7F1D1D");
                 SetBrush(res, "DangerTextBrush", "#FCA5A5");
+                SetBrush(res, "WarningBgBrush", "#3A270C");
+                SetBrush(res, "WarningBorderBrush", "#92400E");
+                SetBrush(res, "WarningTextBrush", "#FCD34D");
+                SetBrush(res, "SuccessBgBrush", "#0D3326");
+                SetBrush(res, "SuccessTextBrush", "#6EE7B7");
             }
             else
             {
@@ -103,6 +108,11 @@ public static class ThemeService
                 SetBrush(res, "DangerBgBrush", "#FEF2F2");
                 SetBrush(res, "DangerBorderBrush", "#FECACA");
                 SetBrush(res, "DangerTextBrush", "#DC2626");
+                SetBrush(res, "WarningBgBrush", "#FFFBEB");
+                SetBrush(res, "WarningBorderBrush", "#FDE68A");
+                SetBrush(res, "WarningTextBrush", "#B45309");
+                SetBrush(res, "SuccessBgBrush", "#ECFDF5");
+                SetBrush(res, "SuccessTextBrush", "#047857");
             }
         }
 

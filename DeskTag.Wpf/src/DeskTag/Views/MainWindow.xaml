@@ -69,13 +69,59 @@
                 </Grid>
             </Border>
 
-            <!-- 右侧：主工作区 TabControl -->
-            <TabControl x:Name="MainTabs"
-                        Grid.Column="1"
-                        Margin="16,14,16,10"
-                        Style="{StaticResource FluentTabControl}"
-                        ItemContainerStyle="{StaticResource FluentTabItem}"
-                        SelectionChanged="MainTabs_SelectionChanged">
+            <!-- 右侧：主工作区（顶部可关闭提示横幅 + TabControl） -->
+            <Grid Grid.Column="1" Margin="18,14,18,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- 语义化内联通知横幅（用于替代生硬弹窗展示迁移失败/文件占用原因与快捷入口） -->
+                <Border x:Name="AlertBanner"
+                        Grid.Row="0"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource WarningBgBrush}"
+                        BorderBrush="{DynamicResource WarningBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="9"
+                        Padding="14,10"
+                        Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="AlertBannerIcon" Text="⚠️" FontSize="15" VerticalAlignment="Top" Margin="0,1,10,0"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="AlertBannerTitle" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource WarningTextBrush}"/>
+                            <TextBlock x:Name="AlertBannerDetail" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        </StackPanel>
+                        <Button x:Name="AlertBannerActionBtn"
+                                Grid.Column="2"
+                                Content="查看待迁移队列"
+                                Style="{StaticResource FluentButton}"
+                                Padding="10,4"
+                                FontSize="12"
+                                Margin="10,0,6,0"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed"
+                                Click="AlertBannerAction_Click"/>
+                        <Button Grid.Column="3"
+                                Content="×"
+                                Style="{StaticResource IconMiniButton}"
+                                VerticalAlignment="Center"
+                                ToolTip="关闭提示"
+                                Click="CloseAlertBanner_Click"/>
+                    </Grid>
+                </Border>
+
+                <TabControl x:Name="MainTabs"
+                            Grid.Row="1"
+                            Style="{StaticResource FluentTabControl}"
+                            ItemContainerStyle="{StaticResource FluentTabItem}"
+                            SelectionChanged="MainTabs_SelectionChanged">
 
                 <!-- Tab 1: 桌面收件箱 -->
                 <TabItem Header="桌面收件箱">
@@ -123,29 +169,40 @@
                         <!-- 分类胶囊筛选条 -->
                         <WrapPanel x:Name="CategoryFilterPanel" Grid.Row="1" Margin="0,0,0,10"/>
 
-                        <!-- 桌面文件/文件夹表格 -->
-                        <DataGrid x:Name="DesktopGrid"
-                                  Grid.Row="2"
-                                  Style="{StaticResource FluentDataGrid}"
-                                  PreviewMouseLeftButtonDown="DesktopGrid_PreviewMouseLeftButtonDown"
-                                  PreviewMouseMove="DesktopGrid_PreviewMouseMove"
-                                  MouseDoubleClick="DesktopGrid_MouseDoubleClick"
-                                  ContextMenuOpening="DesktopGrid_ContextMenuOpening">
-                            <DataGrid.ContextMenu>
-                                <ContextMenu x:Name="DesktopItemContextMenu"/>
-                            </DataGrid.ContextMenu>
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="名称" Binding="{Binding DisplayName}" Width="*"/>
-                                <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="120"/>
-                                <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="100"/>
-                                <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="140"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <!-- 桌面文件/文件夹表格（圆角卡片包裹 + 空状态引导） -->
+                        <Border Grid.Row="2" Style="{StaticResource SurfaceCard}" ClipToBounds="True">
+                            <Grid>
+                                <DataGrid x:Name="DesktopGrid"
+                                          Style="{StaticResource FluentDataGrid}"
+                                          PreviewMouseLeftButtonDown="DesktopGrid_PreviewMouseLeftButtonDown"
+                                          PreviewMouseMove="DesktopGrid_PreviewMouseMove"
+                                          MouseDoubleClick="DesktopGrid_MouseDoubleClick"
+                                          ContextMenuOpening="DesktopGrid_ContextMenuOpening">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu x:Name="DesktopItemContextMenu"/>
+                                    </DataGrid.ContextMenu>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="名称" Binding="{Binding DisplayName}" Width="*"/>
+                                        <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="120"/>
+                                        <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="100"/>
+                                        <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="140"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <StackPanel x:Name="DesktopEmptyState"
+                                            Visibility="Collapsed"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Text="✨ 桌面非常整洁" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="当前筛选条件下没有文件或文件夹" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
 
                         <TextBlock Grid.Row="3"
                                    Text="提示：默认允许任意文件和文件夹自由放入桌面。选中上方条目后，可拖到左侧标签、直接点击左侧标签、右键选标签或按 Ctrl+T 立即移动归档。"
                                    FontSize="12"
-                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
                                    Margin="0,8,0,0"/>
                     </Grid>
                 </TabItem>
@@ -194,47 +251,58 @@
                                     Click="RefreshGlobalSearch_Click"/>
                         </Grid>
 
-                        <!-- 全局检索结果表格 -->
-                        <DataGrid x:Name="GlobalSearchGrid"
-                                  Grid.Row="1"
-                                  Style="{StaticResource FluentDataGrid}"
-                                  MouseDoubleClick="GlobalSearchGrid_MouseDoubleClick">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="210"/>
-                                <DataGridTextColumn Header="所属标签" Binding="{Binding TagDisplayPath}" Width="145"/>
-                                <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="85"/>
-                                <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="80"/>
-                                <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="130"/>
-                                <DataGridTextColumn Header="所在目录" Binding="{Binding ParentDir}" Width="*"/>
-                                <DataGridTemplateColumn Header="操作" Width="130">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Button Content="打开"
-                                                        Style="{StaticResource FluentButton}"
-                                                        Padding="8,2"
-                                                        FontSize="12"
-                                                        Margin="0,0,6,0"
-                                                        Tag="{Binding FullPath}"
-                                                        Click="GlobalOpenItem_Click"/>
-                                                <Button Content="定位"
-                                                        Style="{StaticResource FluentButton}"
-                                                        Padding="8,2"
-                                                        FontSize="12"
-                                                        Tag="{Binding FullPath}"
-                                                        Click="GlobalLocateItem_Click"/>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <!-- 全局检索结果表格（圆角卡片包裹 + 空状态） -->
+                        <Border Grid.Row="1" Style="{StaticResource SurfaceCard}" ClipToBounds="True">
+                            <Grid>
+                                <DataGrid x:Name="GlobalSearchGrid"
+                                          Style="{StaticResource FluentDataGrid}"
+                                          MouseDoubleClick="GlobalSearchGrid_MouseDoubleClick">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="210"/>
+                                        <DataGridTextColumn Header="所属标签" Binding="{Binding TagDisplayPath}" Width="145"/>
+                                        <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="85"/>
+                                        <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="80"/>
+                                        <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="130"/>
+                                        <DataGridTextColumn Header="所在目录" Binding="{Binding ParentDir}" Width="*"/>
+                                        <DataGridTemplateColumn Header="操作" Width="130">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Content="打开"
+                                                                Style="{StaticResource FluentButton}"
+                                                                Padding="8,2"
+                                                                FontSize="12"
+                                                                Margin="0,0,6,0"
+                                                                Tag="{Binding FullPath}"
+                                                                Click="GlobalOpenItem_Click"/>
+                                                        <Button Content="定位"
+                                                                Style="{StaticResource FluentButton}"
+                                                                Padding="8,2"
+                                                                FontSize="12"
+                                                                Tag="{Binding FullPath}"
+                                                                Click="GlobalLocateItem_Click"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <StackPanel x:Name="GlobalSearchEmptyState"
+                                            Visibility="Collapsed"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Text="🔎 未找到匹配的归档文件" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="尝试清空关键词或切换为“全部标签”进行跨盘检索" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
 
                         <TextBlock x:Name="GlobalSearchSummaryText"
                                    Grid.Row="2"
                                    Text="选择主标签时会自动聚合其下所有子标签的归档文件；双击条目直接打开，点击「定位」打开所在文件夹。"
                                    FontSize="12"
-                                   Foreground="{StaticResource TextMutedBrush}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
                                    Margin="0,8,0,0"/>
                     </Grid>
                 </TabItem>
@@ -247,54 +315,71 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="记录所有已归档的文件与文件夹，支持随时一键退回桌面原位置。"
-                                       VerticalAlignment="Center"
-                                       Foreground="{StaticResource TextMutedBrush}"/>
-                            <Button Grid.Column="1"
-                                    Content="撤销最近一次归档"
-                                    Style="{StaticResource PrimaryButton}"
-                                    Click="UndoLatest_Click"/>
-                        </Grid>
+                        <Border Style="{StaticResource SurfaceCard}" Padding="16,12" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="归档操作审计与一键恢复" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="记录所有已归档的文件与文件夹，支持随时一键退回桌面原位置（快捷键 Ctrl+Z）。"
+                                               FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="撤销最近一次归档"
+                                        Style="{StaticResource PrimaryButton}"
+                                        VerticalAlignment="Center"
+                                        Click="UndoLatest_Click"/>
+                            </Grid>
+                        </Border>
 
-                        <DataGrid x:Name="HistoryGrid" Grid.Row="1" Style="{StaticResource FluentDataGrid}">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="时间" Binding="{Binding CreatedAt}" Width="140"/>
-                                <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="180"/>
-                                <DataGridTextColumn Header="标签" Binding="{Binding TagName, StringFormat=#{0}}" Width="110"/>
-                                <DataGridTextColumn Header="目标路径" Binding="{Binding DestPath}" Width="*"/>
-                                <DataGridTextColumn Header="状态" Binding="{Binding StatusDisplay}" Width="75"/>
-                                <DataGridTemplateColumn Header="操作" Width="135">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Button Content="撤销"
-                                                        Style="{StaticResource FluentButton}"
-                                                        Padding="8,2"
-                                                        FontSize="12"
-                                                        Margin="0,0,6,0"
-                                                        Tag="{Binding Id}"
-                                                        Click="UndoRecordRow_Click"/>
-                                                <Button Content="定位"
-                                                        Style="{StaticResource FluentButton}"
-                                                        Padding="8,2"
-                                                        FontSize="12"
-                                                        Tag="{Binding}"
-                                                        Click="LocateRecordRow_Click"/>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <Border Grid.Row="1" Style="{StaticResource SurfaceCard}" ClipToBounds="True">
+                            <Grid>
+                                <DataGrid x:Name="HistoryGrid" Style="{StaticResource FluentDataGrid}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="时间" Binding="{Binding CreatedAt}" Width="140"/>
+                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="180"/>
+                                        <DataGridTextColumn Header="标签" Binding="{Binding TagName, StringFormat=#{0}}" Width="125"/>
+                                        <DataGridTextColumn Header="目标路径" Binding="{Binding DestPath}" Width="*"/>
+                                        <DataGridTextColumn Header="状态" Binding="{Binding StatusDisplay}" Width="75"/>
+                                        <DataGridTemplateColumn Header="操作" Width="135">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Content="撤销"
+                                                                Style="{StaticResource FluentButton}"
+                                                                Padding="8,2"
+                                                                FontSize="12"
+                                                                Margin="0,0,6,0"
+                                                                Tag="{Binding Id}"
+                                                                Click="UndoRecordRow_Click"/>
+                                                        <Button Content="定位"
+                                                                Style="{StaticResource FluentButton}"
+                                                                Padding="8,2"
+                                                                FontSize="12"
+                                                                Tag="{Binding}"
+                                                                Click="LocateRecordRow_Click"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <StackPanel x:Name="HistoryEmptyState"
+                                            Visibility="Collapsed"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Text="🗂️ 暂无归档记录" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="给桌面文件贴上标签后，每次移动记录都会保存在这里支持随时撤销" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </TabItem>
 
-                <!-- Tab 3: 待迁移队列 -->
+                <!-- Tab 4: 待迁移队列 -->
                 <TabItem x:Name="PendingTabItem" Header="待迁移队列">
                     <Grid Margin="0,12,0,0">
                         <Grid.RowDefinitions>
@@ -302,38 +387,72 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="若文件正被 Word/Excel 等程序占用，将暂存于此队列；每 5 秒自动重试，关闭程序后自动完成归档。"
-                                       VerticalAlignment="Center"
-                                       Foreground="{StaticResource TextMutedBrush}"/>
-                            <Button Grid.Column="1"
-                                    Content="立即重试全部"
-                                    Style="{StaticResource PrimaryButton}"
-                                    Click="RetryPending_Click"/>
-                        </Grid>
+                        <Border Style="{StaticResource SurfaceCard}" Padding="16,12" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="占用文件自动等待队列" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="文件正被 Word / Excel / WPS 等程序打开时会自动暂存于此，后台每 5 秒自动检测，关闭文件后立即完成归档。"
+                                               FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="立即重试全部"
+                                        Style="{StaticResource PrimaryButton}"
+                                        VerticalAlignment="Center"
+                                        Click="RetryPending_Click"/>
+                            </Grid>
+                        </Border>
 
-                        <DataGrid x:Name="PendingGrid" Grid.Row="1" Style="{StaticResource FluentDataGrid}">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="源路径" Binding="{Binding SourcePath}" Width="*"/>
-                                <DataGridTextColumn Header="目标标签" Binding="{Binding TagName, StringFormat=#{0}}" Width="120"/>
-                                <DataGridTextColumn Header="重试次数" Binding="{Binding RetryCount}" Width="80"/>
-                                <DataGridTextColumn Header="最近原因" Binding="{Binding LastError}" Width="220"/>
-                                <DataGridTemplateColumn Header="操作" Width="80">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Button Content="取消"
-                                                    Style="{StaticResource DangerButton}"
-                                                    Tag="{Binding Id}"
-                                                    Click="CancelPendingRow_Click"/>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                            </DataGrid.Columns>
-                        </DataGrid>
+                        <Border Grid.Row="1" Style="{StaticResource SurfaceCard}" ClipToBounds="True">
+                            <Grid>
+                                <DataGrid x:Name="PendingGrid" Style="{StaticResource FluentDataGrid}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="190"/>
+                                        <DataGridTextColumn Header="目标标签" Binding="{Binding TagName, StringFormat=#{0}}" Width="120"/>
+                                        <DataGridTextColumn Header="重试状态" Binding="{Binding RetryDisplay}" Width="105"/>
+                                        <DataGridTextColumn Header="原因与解决建议" Binding="{Binding LastError}" Width="*"/>
+                                        <DataGridTemplateColumn Header="操作" Width="178">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Content="重试"
+                                                                Style="{StaticResource FluentButton}"
+                                                                Padding="8,2"
+                                                                FontSize="12"
+                                                                Margin="0,0,5,0"
+                                                                Tag="{Binding Id}"
+                                                                Click="RetrySinglePendingRow_Click"/>
+                                                        <Button Content="定位"
+                                                                Style="{StaticResource FluentButton}"
+                                                                Padding="8,2"
+                                                                FontSize="12"
+                                                                Margin="0,0,5,0"
+                                                                Tag="{Binding SourcePath}"
+                                                                Click="LocatePendingRow_Click"/>
+                                                        <Button Content="移除"
+                                                                Style="{StaticResource DangerButton}"
+                                                                Padding="8,2"
+                                                                Tag="{Binding Id}"
+                                                                Click="CancelPendingRow_Click"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <StackPanel x:Name="PendingEmptyState"
+                                            Visibility="Collapsed"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                    <TextBlock Text="✅ 当前没有待迁移任务" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="所有归档任务均已完成；如遇文件被占用，会自动暂存于此并每 5 秒重试" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </TabItem>
 
@@ -535,6 +654,7 @@
                     </ScrollViewer>
                 </TabItem>
             </TabControl>
+            </Grid>
         </Grid>
 
         <!-- 底部状态栏 -->

@@ -21,6 +21,19 @@
     <SolidColorBrush x:Key="DangerBgBrush" Color="#FEF2F2"/>
     <SolidColorBrush x:Key="DangerBorderBrush" Color="#FECACA"/>
     <SolidColorBrush x:Key="DangerTextBrush" Color="#DC2626"/>
+    <SolidColorBrush x:Key="WarningBgBrush" Color="#FFFBEB"/>
+    <SolidColorBrush x:Key="WarningBorderBrush" Color="#FDE68A"/>
+    <SolidColorBrush x:Key="WarningTextBrush" Color="#B45309"/>
+    <SolidColorBrush x:Key="SuccessBgBrush" Color="#ECFDF5"/>
+    <SolidColorBrush x:Key="SuccessTextBrush" Color="#047857"/>
+
+    <!-- 圆角容器卡片样式（用于包裹页头提示栏与表格，消除生硬直角框） -->
+    <Style x:Key="SurfaceCard" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="10"/>
+    </Style>
 
     <!-- 默认 CheckBox 文字颜色适配深浅主题 -->
     <Style TargetType="CheckBox">
@@ -279,12 +292,11 @@
         </Setter>
     </Style>
 
-    <!-- 现代 DataGrid（深浅主题自适应） -->
+    <!-- 现代 DataGrid（深浅主题自适应，配合外层 SurfaceCard 呈现圆角卡片表格） -->
     <Style x:Key="FluentDataGrid" TargetType="DataGrid">
-        <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}"/>
+        <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="RowBackground" Value="{DynamicResource BgSurfaceBrush}"/>
         <Setter Property="AlternatingRowBackground" Value="{DynamicResource RowAltBrush}"/>
         <Setter Property="GridLinesVisibility" Value="Horizontal"/>
@@ -297,8 +309,8 @@
         <Setter Property="CanUserAddRows" Value="False"/>
         <Setter Property="CanUserDeleteRows" Value="False"/>
         <Setter Property="CanUserResizeRows" Value="False"/>
-        <Setter Property="RowHeight" Value="36"/>
-        <Setter Property="ColumnHeaderHeight" Value="36"/>
+        <Setter Property="RowHeight" Value="38"/>
+        <Setter Property="ColumnHeaderHeight" Value="38"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="ColumnHeaderStyle">
             <Setter.Value>
@@ -307,7 +319,7 @@
                     <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
                     <Setter Property="FontSize" Value="12"/>
-                    <Setter Property="Padding" Value="12,0"/>
+                    <Setter Property="Padding" Value="14,0"/>
                     <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
                     <Setter Property="BorderThickness" Value="0,0,0,1"/>
                 </Style>
@@ -316,7 +328,7 @@
         <Setter Property="CellStyle">
             <Setter.Value>
                 <Style TargetType="DataGridCell">
-                    <Setter Property="Padding" Value="10,0"/>
+                    <Setter Property="Padding" Value="12,0"/>
                     <Setter Property="BorderThickness" Value="0"/>
                     <Setter Property="VerticalAlignment" Value="Center"/>
                     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>

@@ -116,6 +116,15 @@ public sealed class PendingTask
     public string LastError { get; set; } = string.Empty;
     public int RetryCount { get; set; }
     public string CreatedAt { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+    [JsonIgnore]
+    public string ItemName => System.IO.Path.GetFileName(SourcePath);
+
+    [JsonIgnore]
+    public string DisplayName => (System.IO.Directory.Exists(SourcePath) ? "📁 " : "📄 ") + ItemName;
+
+    [JsonIgnore]
+    public string RetryDisplay => RetryCount == 0 ? "等待首次重试" : $"已重试 {RetryCount} 次";
 }
 
 /// <summary>界面主题模式。</summary>

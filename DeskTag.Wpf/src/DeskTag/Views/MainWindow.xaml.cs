@@ -343,6 +343,7 @@ public partial class MainWindow : Window
 
         List<GlobalSearchItem> results = _searchService.Search(tagId, kw, cat);
         GlobalSearchGrid.ItemsSource = results;
+        GlobalSearchEmptyState.Visibility = results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         GlobalSearchSummaryText.Text =
             $"共找到 {results.Count} 项（选择主标签会自动聚合其下所有子标签）；双击条目直接打开，点击「定位」打开所在目录。";
     }
@@ -635,18 +636,23 @@ public partial class MainWindow : Window
         {
             query = query.Where(i => i.Name.Contains(kw, StringComparison.OrdinalIgnoreCase));
         }
-        DesktopGrid.ItemsSource = query.ToList();
+        List<DesktopItem> list = query.ToList();
+        DesktopGrid.ItemsSource = list;
+        DesktopEmptyState.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshHistory()
     {
-        HistoryGrid.ItemsSource = _store.Load().History;
+        List<MoveRecord> history = _store.Load().History;
+        HistoryGrid.ItemsSource = history;
+        HistoryEmptyState.Visibility = history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshPending()
     {
         List<PendingTask> tasks = _store.Load().PendingTasks;
         PendingGrid.ItemsSource = tasks;
+        PendingEmptyState.Visibility = tasks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         PendingTabItem.Header = tasks.Count > 0 ? $"待迁移队列 ({tasks.Count})" : "待迁移队列";
     }
 
@@ -707,14 +713,47 @@ public partial class MainWindow : Window
 
             if (summary.Failed.Count > 0)
             {
-                string details = string.Join("\n", summary.Failed.Take(5).Select(r => r.Message));
-                WpfMessageBox.Show(this, details, "部分归档失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                string details = string.Join("\n", summary.Failed.Take(3).Select(r => "• " + r.Message));
+                ShowAlertBanner($"有 {summary.Failed.Count} 个项目未能完成归档", details, isError: true, showPendingAction: summary.Queued.Count > 0);
+            }
+            else if (summary.Queued.Count > 0)
+            {
+                string details = string.Join("\n", summary.Queued.Take(2).Select(r => "• " + r.Message));
+                ShowAlertBanner($"有 {summary.Queued.Count} 个项目因被占用已加入待迁移队列", details, isError: false, showPendingAction: true);
+            }
+            else if (summary.Succeeded.Count > 0)
+            {
+                AlertBanner.Visibility = Visibility.Collapsed;
             }
         }
         finally
         {
             _isMovingBatch = false;
         }
+    }
+
+    /// <summary>在主工作区顶部展示柔和语义化提示横幅（替代生硬弹窗）。</summary>
+    private void ShowAlertBanner(string title, string detail, bool isError, bool showPendingAction)
+    {
+        AlertBanner.Background = (WpfBrush)FindResource(isError ? "DangerBgBrush" : "WarningBgBrush");
+        AlertBanner.BorderBrush = (WpfBrush)FindResource(isError ? "DangerBorderBrush" : "WarningBorderBrush");
+        AlertBannerTitle.Foreground = (WpfBrush)FindResource(isError ? "DangerTextBrush" : "WarningTextBrush");
+        AlertBannerIcon.Text = isError ? "⛔" : "⏳";
+        AlertBannerTitle.Text = title;
+        AlertBannerDetail.Text = detail;
+        AlertBannerActionBtn.Visibility = showPendingAction ? Visibility.Visible : Visibility.Collapsed;
+        AlertBanner.Visibility = Visibility.Visible;
+    }
+
+    private void CloseAlertBanner_Click(object sender, RoutedEventArgs e)
+    {
+        AlertBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void AlertBannerAction_Click(object sender, RoutedEventArgs e)
+    {
+        MainTabs.SelectedItem = PendingTabItem;
+        AlertBanner.Visibility = Visibility.Collapsed;
     }
 
     private void DesktopGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -991,6 +1030,34 @@ public partial class MainWindow : Window
             RefreshPending();
             int okCnt = results.Count(r => r.Ok);
             StatusBarText.Text = $"后台队列自动完成 {okCnt} 项归档";
+        }
+    }
+
+    private void RetrySinglePendingRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is WpfButton btn && btn.Tag is string taskId)
+        {
+            MoveResult? res = _mover.RetrySinglePendingTask(taskId);
+            RefreshDesktop();
+            RefreshGlobalSearch();
+            RefreshHistory();
+            RefreshPending();
+            if (res is not null)
+            {
+                StatusBarText.Text = res.Message;
+                if (!res.Ok && !res.Skipped)
+                {
+                    ShowAlertBanner("单条重试仍未成功", res.Message, isError: !res.Queued, showPendingAction: false);
+                }
+            }
+        }
+    }
+
+    private void LocatePendingRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is WpfButton btn && btn.Tag is string sourcePath)
+        {
+            ShellIntegration.OpenInExplorer(sourcePath, selectItem: true);
         }
     }
 

@@ -102,12 +102,13 @@ public sealed class FileMoverService
                     }
                     catch (Exception ex) when (IsLockException(ex))
                     {
-                        EnqueuePending(src, tag, $"目标被占用：{ex.Message}");
-                        return new MoveResult { SourcePath = src, Queued = true, Message = $"目标“{name}”被占用，已加入待迁移队列" };
+                        string friendly = FormatFriendlyError(ex, isTargetLock: true);
+                        EnqueuePending(src, tag, friendly);
+                        return new MoveResult { SourcePath = src, Queued = true, Message = $"目标“{name}”{friendly}，已加入待迁移队列" };
                     }
                     catch (Exception ex)
                     {
-                        return new MoveResult { SourcePath = src, Message = $"覆盖目标失败：{ex.Message}" };
+                        return new MoveResult { SourcePath = src, Message = $"覆盖目标“{name}”失败：{FormatFriendlyError(ex)}" };
                     }
                     break;
             }
@@ -119,17 +120,18 @@ public sealed class FileMoverService
         }
         catch (Exception ex) when (IsLockException(ex))
         {
-            EnqueuePending(src, tag, ex.Message);
+            string friendly = FormatFriendlyError(ex);
+            EnqueuePending(src, tag, friendly);
             return new MoveResult
             {
                 SourcePath = src,
                 Queued = true,
-                Message = $"“{name}”正在被其他程序使用，已加入待迁移队列，关闭后将自动移动",
+                Message = $"“{name}”{friendly}，已加入待迁移队列（关闭相关程序后将自动移动）",
             };
         }
         catch (Exception ex)
         {
-            return new MoveResult { SourcePath = src, Message = $"移动“{name}”失败：{ex.Message}" };
+            return new MoveResult { SourcePath = src, Message = $"移动“{name}”失败：{FormatFriendlyError(ex)}" };
         }
 
         string shortcutPath = string.Empty;
@@ -294,6 +296,28 @@ public sealed class FileMoverService
         return results;
     }
 
+    public MoveResult? RetrySinglePendingTask(string taskId)
+    {
+        AppDataState snapshot = _store.Load();
+        PendingTask? task = snapshot.PendingTasks.FirstOrDefault(t => t.Id == taskId);
+        if (task is null) return null;
+
+        bool exists = File.Exists(task.SourcePath) || Directory.Exists(task.SourcePath);
+        TagRule? tag = snapshot.Tags.FirstOrDefault(t => t.Id == task.TagId);
+        if (!exists || tag is null)
+        {
+            RemovePendingTask(task.Id);
+            return new MoveResult { SourcePath = task.SourcePath, Skipped = true, Message = "源文件或目标标签已不存在，已自动清理该任务" };
+        }
+
+        MoveResult res = MoveItem(task.SourcePath, tag, fromQueue: true);
+        if (res.Ok || res.Skipped)
+        {
+            RemovePendingTask(task.Id);
+        }
+        return res;
+    }
+
     public void RemovePendingTask(string taskId)
     {
         _store.Update(state => state.PendingTasks.RemoveAll(t => t.Id == taskId));
@@ -390,6 +414,38 @@ public sealed class FileMoverService
             }
             idx++;
         }
+    }
+
+    /// <summary>将底层 Windows/IO 异常翻译为清晰易懂的中文原因与处理建议。</summary>
+    public static string FormatFriendlyError(Exception ex, bool isTargetLock = false)
+    {
+        if (ex is PathTooLongException)
+        {
+            return "路径过长，建议缩短文件名或选择更浅的目标文件夹";
+        }
+        if (ex is DirectoryNotFoundException)
+        {
+            return "目标磁盘或目录不可用（请检查 U 盘/移动硬盘是否已连接）";
+        }
+        if (ex is UnauthorizedAccessException)
+        {
+            return isTargetLock
+                ? "目标文件无覆盖权限或正被占用，请关闭相关软件后重试"
+                : "文件可能正被程序占用、为只读保护，或目标位于受系统保护的目录";
+        }
+        if (ex is IOException ioEx)
+        {
+            int win32 = ioEx.HResult & 0xFFFF;
+            return win32 switch
+            {
+                32 or 33 => "正被其他程序占用（如 Word / Excel / WPS / PDF 阅读器），请关闭后自动重试",
+                5 => "拒绝访问（可能被只读保护或缺少权限）",
+                112 => "目标磁盘空间不足，请清理磁盘或更换目标路径",
+                183 => "目标位置已存在同名文件或文件夹",
+                _ => $"读写失败（{ioEx.Message}）",
+            };
+        }
+        return ex.Message;
     }
 
     private static bool IsLockException(Exception ex)
