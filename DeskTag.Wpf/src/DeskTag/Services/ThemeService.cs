@@ -24,6 +24,37 @@ public static class ThemeService
 
     public static event Action<bool>? ThemeChanged;
 
+    private static Func<ThemeMode>? _modeProvider;
+    private static bool _listeningSystemTheme;
+
+    /// <summary>开始监听 Windows 系统深浅主题变更，在“跟随系统”模式下实时同步界面。</summary>
+    public static void StartFollowingSystemTheme(Func<ThemeMode> modeProvider)
+    {
+        _modeProvider = modeProvider;
+        if (_listeningSystemTheme) return;
+        _listeningSystemTheme = true;
+        SystemEvents.UserPreferenceChanged += OnSystemUserPreferenceChanged;
+    }
+
+    public static void StopFollowingSystemTheme()
+    {
+        if (!_listeningSystemTheme) return;
+        _listeningSystemTheme = false;
+        SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
+        _modeProvider = null;
+    }
+
+    private static void OnSystemUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != UserPreferenceCategory.General || _modeProvider is null) return;
+        if (_modeProvider() != ThemeMode.System) return;
+
+        bool nowDark = IsWindowsDarkMode();
+        if (nowDark == IsDarkActive) return;
+
+        WpfApp.Current?.Dispatcher.BeginInvoke(() => ApplyTheme(ThemeMode.System));
+    }
+
     /// <summary>检测 Windows 系统当前是否处于深色应用主题。</summary>
     public static bool IsWindowsDarkMode()
     {

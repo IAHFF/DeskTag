@@ -13,7 +13,8 @@
 前往 **[GitHub Releases 最新版本页面](https://github.com/IAHFF/DeskTag/releases/latest)** 下载：
 
 - **推荐下载 `DeskTagSetup.exe`**（约 700 KB）：原生单文件图形化安装程序，支持自定义安装路径、创建桌面/开始菜单快捷方式、注册 Windows 右键菜单、配置开机自启及标准系统卸载；覆盖安装 100% 保留原有标签与历史配置。
-- **绿色单文件 `DeskTag.exe`**（约 420 KB）：无需安装，双击即用（需 Windows 已安装 `.NET 8 Desktop Runtime`）。
+- **绿色轻量版 `DeskTag.exe`**（约 430 KB）：无需安装，双击即用（需 Windows 已安装 `.NET 8 Desktop Runtime`）。
+- **免环境独立版 `DeskTag-Standalone-win-x64.exe`**：内置完整运行时，未安装 .NET 8 的 Windows 10/11 电脑也可直接双击运行。
 
 ---
 

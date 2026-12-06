@@ -56,8 +56,10 @@ public partial class MainWindow : Window
 
     private readonly List<FileSystemWatcher> _watchers = new();
     private readonly DispatcherTimer _debounceTimer;
+    private readonly DispatcherTimer _searchDebounceTimer;
     private readonly DispatcherTimer _pendingTimer;
     private readonly DispatcherTimer _autoRuleTimer;
+    private CancellationTokenSource? _searchCts;
     private WinForms.NotifyIcon? _trayIcon;
 
     private List<DesktopItem> _allDesktopItems = new();
@@ -98,6 +100,7 @@ public partial class MainWindow : Window
         _quickSearchWindow = new QuickSearchWindow(_searchService);
 
         ThemeService.ThemeChanged += _ => Dispatcher.BeginInvoke(RefreshTags);
+        ThemeService.StartFollowingSystemTheme(() => _store.Load().Theme);
 
         _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _debounceTimer.Tick += (_, _) =>
@@ -105,6 +108,13 @@ public partial class MainWindow : Window
             _debounceTimer.Stop();
             RefreshDesktop();
             EvaluateAutoRulesAsync(manualTrigger: false);
+        };
+
+        _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _searchDebounceTimer.Tick += (_, _) =>
+        {
+            _searchDebounceTimer.Stop();
+            RefreshGlobalSearch();
         };
 
         _pendingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -412,17 +422,38 @@ public partial class MainWindow : Window
         _updatingSearchFilters = false;
     }
 
-    private void RefreshGlobalSearch()
+    private async void RefreshGlobalSearch()
     {
         string? tagId = (GlobalTagFilterCombo.SelectedItem as TagFilterOption)?.TagId;
         FileCategory cat = (GlobalCategoryCombo.SelectedItem as CategoryFilterOption)?.Category ?? FileCategory.All;
         string kw = GlobalSearchBox.Text.Trim();
 
-        List<GlobalSearchItem> results = _searchService.Search(tagId, kw, cat);
-        GlobalSearchGrid.ItemsSource = results;
-        GlobalSearchEmptyState.Visibility = results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        GlobalSearchSummaryText.Text =
-            $"共找到 {results.Count} 项（选择主标签会自动聚合其下所有子标签）；双击条目直接打开，点击「定位」打开所在目录。";
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        CancellationToken token = cts.Token;
+
+        try
+        {
+            // 放到后台线程异步扫描多盘符标签目录，防止归档数量大时阻塞打字
+            List<GlobalSearchItem> results = await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                return _searchService.Search(tagId, kw, cat);
+            }, token);
+
+            if (token.IsCancellationRequested) return;
+
+            GlobalSearchGrid.ItemsSource = results;
+            GlobalSearchEmptyState.Visibility = results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            GlobalSearchSummaryText.Text =
+                $"共找到 {results.Count} 项（选择主标签会自动聚合其下所有子标签）；双击条目直接打开，右键可复制路径/换标签/移入回收站。";
+        }
+        catch (OperationCanceledException)
+        {
+            // 已有更新的搜索词到达，丢弃过期结果
+        }
     }
 
     private UIElement CreateSidebarTagItem(TagRule tag)
@@ -1031,7 +1062,9 @@ public partial class MainWindow : Window
     private void GlobalSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_updatingSearchFilters) return;
-        RefreshGlobalSearch();
+        // 200ms 防抖，避免连续输入关键词时反复触发磁盘遍历
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
     }
 
     private void RefreshGlobalSearch_Click(object sender, RoutedEventArgs e) => RefreshGlobalSearch();
@@ -1544,7 +1577,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        List<DesktopItem> items = DesktopClassifier.ScanDesktop(_desktopDir);
+        // 遍历所有已启用的收件箱目录（桌面 + 已开启的下载目录 + 自定义目录）统一评估自动规则
+        var allInboxDirs = new List<string> { _desktopDir };
+        if (state.MonitorDownloadsFolder && Directory.Exists(_downloadsDir)) allInboxDirs.Add(_downloadsDir);
+        if (!string.IsNullOrWhiteSpace(state.CustomInboxDir) && Directory.Exists(state.CustomInboxDir)) allInboxDirs.Add(state.CustomInboxDir);
+
+        var items = new List<DesktopItem>();
+        foreach (string dir in allInboxDirs.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            items.AddRange(DesktopClassifier.ScanDesktop(dir));
+        }
+
         List<TagRule> tags = _store.ListTags();
         List<RuleMatchResult> matches = AutoRuleEngine.EvaluateDesktopItems(items, tags, state.CooldownHours);
 
@@ -1785,8 +1828,11 @@ public partial class MainWindow : Window
     {
         SaveMainWindowBounds();
         _reallyQuit = true;
+        ThemeService.StopFollowingSystemTheme();
         _hotkeyService.Dispose();
         DisposeWatchers();
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
         _pendingTimer.Stop();
         _autoRuleTimer.Stop();
         _quickSearchWindow.Close();
@@ -1814,8 +1860,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        ThemeService.StopFollowingSystemTheme();
         _hotkeyService.Dispose();
         DisposeWatchers();
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
         _pendingTimer.Stop();
         _autoRuleTimer.Stop();
         _quickSearchWindow.Close();

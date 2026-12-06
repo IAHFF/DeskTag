@@ -384,8 +384,32 @@ public sealed class FileMoverService
             return;
         }
 
-        // .NET Directory.Move 不支持跨卷移动，需先递归复制再删除源目录
-        CopyDirectoryRecursive(src, dest);
+        // .NET Directory.Move 不支持跨卷移动：先复制到同卷临时目录（保留时间戳），成功后再原子切换并删源目录
+        MoveDirectoryCrossVolumeSafe(src, dest);
+    }
+
+    /// <summary>跨盘符安全移动文件夹：保留文件与目录修改时间，中途异常自动清理残余临时目录。</summary>
+    public static void MoveDirectoryCrossVolumeSafe(string src, string dest)
+    {
+        string tmpDest = dest + ".desktag_tmp_" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            CopyDirectoryRecursive(src, tmpDest);
+            Directory.Move(tmpDest, dest);
+        }
+        catch
+        {
+            try
+            {
+                if (Directory.Exists(tmpDest))
+                {
+                    Directory.Delete(tmpDest, recursive: true);
+                }
+            }
+            catch { }
+            throw;
+        }
+
         Directory.Delete(src, recursive: true);
     }
 
@@ -396,12 +420,24 @@ public sealed class FileMoverService
         {
             string targetFile = Path.Combine(destDir, Path.GetFileName(file));
             File.Copy(file, targetFile, overwrite: true);
+            // 保留原始修改/创建时间，避免跨盘归档后所有文件时间变成当前时间而打乱排序
+            try
+            {
+                File.SetCreationTimeUtc(targetFile, File.GetCreationTimeUtc(file));
+                File.SetLastWriteTimeUtc(targetFile, File.GetLastWriteTimeUtc(file));
+            }
+            catch { }
         }
         foreach (string subDir in Directory.EnumerateDirectories(srcDir))
         {
             string targetSub = Path.Combine(destDir, Path.GetFileName(subDir));
             CopyDirectoryRecursive(subDir, targetSub);
         }
+        try
+        {
+            Directory.SetLastWriteTimeUtc(destDir, Directory.GetLastWriteTimeUtc(srcDir));
+        }
+        catch { }
     }
 
     private static bool IsSameOrSubPath(string candidate, string root)

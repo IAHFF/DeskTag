@@ -20,11 +20,17 @@ public partial class App : WpfApp
 
         var mover = new FileMoverService(store);
 
-        // 右键菜单唤起的快速贴标签模式允许独立运行，不受单实例限制
+        // 右键菜单唤起的快速贴标签模式：自动将资源管理器多选拉起的多个进程合并为一个弹窗
         List<string> tagFiles = ParseTagFilesArg(e.Args);
         if (tagFiles.Count > 0)
         {
-            var quickDlg = new QuickTagDialog(store, mover, tagFiles);
+            List<string>? merged = TagBatchCollector.CollectOrForward(tagFiles);
+            if (merged is null || merged.Count == 0)
+            {
+                Shutdown(0);
+                return;
+            }
+            var quickDlg = new QuickTagDialog(store, mover, merged);
             ThemeService.ApplyWindowTitleBarTheme(quickDlg);
             quickDlg.ShowDialog();
             Shutdown(0);

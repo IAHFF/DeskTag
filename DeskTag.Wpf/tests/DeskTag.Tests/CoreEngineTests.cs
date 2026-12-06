@@ -440,6 +440,25 @@ public sealed class CoreEngineTests : IDisposable
         Assert.False(same.HasUpdate);
     }
 
+    [Fact]
+    public void MoveDirectoryCrossVolumeSafe_PreservesFileTimestamps()
+    {
+        string srcDir = Path.Combine(_desktop, "OldProject");
+        Directory.CreateDirectory(srcDir);
+        string srcFile = Path.Combine(srcDir, "memo.txt");
+        File.WriteAllText(srcFile, "history");
+        DateTime oldTimeUtc = new(2023, 5, 1, 8, 30, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(srcFile, oldTimeUtc);
+
+        string destDir = Path.Combine(_archive, "OldProjectMoved");
+        FileMoverService.MoveDirectoryCrossVolumeSafe(srcDir, destDir);
+
+        Assert.False(Directory.Exists(srcDir));
+        string movedFile = Path.Combine(destDir, "memo.txt");
+        Assert.True(File.Exists(movedFile));
+        Assert.Equal(oldTimeUtc, File.GetLastWriteTimeUtc(movedFile));
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

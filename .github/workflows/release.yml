@@ -26,12 +26,18 @@ jobs:
         shell: pwsh
         run: dotnet test ./DeskTag.Wpf/tests/DeskTag.Tests/DeskTag.Tests.csproj -v minimal
 
-      - name: Publish DeskTag.exe and DeskTagSetup.exe
+      - name: Publish lightweight and standalone editions
         shell: pwsh
         run: |
+          # 1. 轻量框架依赖版主程序 + 单文件图形化安装器（约 400KB / 700KB）
           dotnet publish ./DeskTag.Wpf/src/DeskTag/DeskTag.csproj -c Release -r win-x64 --self-contained false -o ./DeskTag.Wpf/release
           dotnet publish ./DeskTag.Wpf/src/DeskTag.Installer/DeskTag.Installer.csproj -c Release -r win-x64 --self-contained false -o ./DeskTag.Wpf/release-installer
           Copy-Item ./DeskTag.Wpf/release-installer/DeskTagSetup.exe ./DeskTag.Wpf/release/DeskTagSetup.exe -Force
+
+          # 2. 全独立免环境单文件版（未安装 .NET 8 Desktop Runtime 的 Windows 电脑也可双击即用）
+          dotnet publish ./DeskTag.Wpf/src/DeskTag/DeskTag.csproj -c Release -r win-x64 --self-contained true -p:EnableCompressionInSingleFile=true -o ./DeskTag.Wpf/release-standalone
+          Copy-Item ./DeskTag.Wpf/release-standalone/DeskTag.exe ./DeskTag.Wpf/release/DeskTag-Standalone-win-x64.exe -Force
+
           Get-ChildItem ./DeskTag.Wpf/release
 
       - name: Create GitHub Release
@@ -42,3 +48,4 @@ jobs:
           files: |
             DeskTag.Wpf/release/DeskTagSetup.exe
             DeskTag.Wpf/release/DeskTag.exe
+            DeskTag.Wpf/release/DeskTag-Standalone-win-x64.exe
