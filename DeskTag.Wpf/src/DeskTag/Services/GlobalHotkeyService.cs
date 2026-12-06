@@ -1,18 +1,21 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 
 namespace DeskTag.Services;
 
 /// <summary>
-/// Win32 全局热键管理器：默认注册 Alt + Q，在任意软件中随处呼出 DeskTag 全局快速检索框。
+/// Win32 全局热键管理器：支持用户自定义任意修饰键 + 按键组合（默认 Alt + Q），
+/// 在任意软件中随处呼出 DeskTag 全局快速检索框。
 /// </summary>
 public sealed class GlobalHotkeyService : IDisposable
 {
     private const int WmHotKey = 0x0312;
-    private const uint ModAlt = 0x0001;
+    public const uint ModAlt = 0x0001;
+    public const uint ModControl = 0x0002;
+    public const uint ModShift = 0x0004;
     private const uint ModNoRepeat = 0x4000;
-    private const uint VkQ = 0x51;
     private const int HotkeyId = 0xD7A0;
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -28,16 +31,22 @@ public sealed class GlobalHotkeyService : IDisposable
 
     public bool IsRegistered => _registered;
 
-    /// <summary>绑定到指定宿主窗口句柄并注册 Alt+Q 全局热键。</summary>
-    public bool Register(Window hostWindow, Action onTriggered)
+    public bool Register(Window hostWindow, uint modifiers, uint virtualKey, Action onTriggered)
     {
         _onTriggered = onTriggered;
         _hwnd = new WindowInteropHelper(hostWindow).EnsureHandle();
-        _source = HwndSource.FromHwnd(_hwnd);
-        _source?.AddHook(WndProc);
+        if (_source is null)
+        {
+            _source = HwndSource.FromHwnd(_hwnd);
+            _source?.AddHook(WndProc);
+        }
 
         Unregister();
-        _registered = RegisterHotKey(_hwnd, HotkeyId, ModAlt | ModNoRepeat, VkQ);
+        if (modifiers == 0 || virtualKey == 0)
+        {
+            return false;
+        }
+        _registered = RegisterHotKey(_hwnd, HotkeyId, modifiers | ModNoRepeat, virtualKey);
         return _registered;
     }
 
@@ -48,6 +57,45 @@ public sealed class GlobalHotkeyService : IDisposable
             UnregisterHotKey(_hwnd, HotkeyId);
             _registered = false;
         }
+    }
+
+    /// <summary>将 WPF 按键事件转换为 Win32 修饰键位掩码、虚拟键码及可读展示文案。</summary>
+    public static bool TryParseHotkey(ModifierKeys wpfModifiers, Key wpfKey, out uint winModifiers, out uint vk, out string display)
+    {
+        winModifiers = 0;
+        vk = 0;
+        display = string.Empty;
+
+        // 过滤单独按下的修饰键
+        Key actualKey = wpfKey == Key.System ? Key.None : wpfKey;
+        if (actualKey is Key.None or Key.LeftAlt or Key.RightAlt or Key.LeftCtrl or Key.RightCtrl
+            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
+        {
+            return false;
+        }
+
+        var parts = new List<string>();
+        if (wpfModifiers.HasFlag(ModifierKeys.Control)) { winModifiers |= ModControl; parts.Add("Ctrl"); }
+        if (wpfModifiers.HasFlag(ModifierKeys.Alt)) { winModifiers |= ModAlt; parts.Add("Alt"); }
+        if (wpfModifiers.HasFlag(ModifierKeys.Shift)) { winModifiers |= ModShift; parts.Add("Shift"); }
+
+        if (winModifiers == 0)
+        {
+            return false;
+        }
+
+        int virtualKey = KeyInterop.VirtualKeyFromKey(actualKey);
+        if (virtualKey <= 0) return false;
+
+        vk = (uint)virtualKey;
+        string keyLabel = actualKey == Key.Space ? "Space" : actualKey.ToString();
+        if (keyLabel.Length == 2 && keyLabel[0] == 'D' && char.IsDigit(keyLabel[1]))
+        {
+            keyLabel = keyLabel[1].ToString();
+        }
+        parts.Add(keyLabel);
+        display = string.Join(" + ", parts);
+        return true;
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

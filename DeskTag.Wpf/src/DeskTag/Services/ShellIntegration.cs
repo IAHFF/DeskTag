@@ -29,6 +29,35 @@ public static class ShellIntegration
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
     }
 
+    [DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
+
+    /// <summary>获取当前用户真实的“下载 (Downloads)”文件夹路径。</summary>
+    public static string GetDownloadsDirectory()
+    {
+        // FOLDERID_Downloads = {374DE290-123F-4565-9164-39C4925E467B}
+        Guid downloadsGuid = new("374DE290-123F-4565-9164-39C4925E467B");
+        IntPtr ptr = IntPtr.Zero;
+        try
+        {
+            if (SHGetKnownFolderPath(downloadsGuid, 0, IntPtr.Zero, out ptr) == 0 && ptr != IntPtr.Zero)
+            {
+                string? path = Marshal.PtrToStringUni(ptr);
+                if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                {
+                    return path;
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            if (ptr != IntPtr.Zero) Marshal.FreeCoTaskMem(ptr);
+        }
+
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
+
     /// <summary>使用 WScript.Shell COM 创建标准 Windows .lnk 快捷方式，并安全释放 COM 引用。</summary>
     public static string CreateShortcut(string targetPath, string shortcutPath)
     {

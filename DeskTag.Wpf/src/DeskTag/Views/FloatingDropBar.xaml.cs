@@ -30,6 +30,7 @@ public partial class FloatingDropBar : Window
     public event Action<string, List<string>>? FilesDropped;
     public event Action<TagRule>? TagClicked;
     public event Action? ToggleMainRequested;
+    public event Action? UndoRequested;
     public event Action<double, double, bool>? LayoutStateChanged;
 
     public FloatingDropBar()
@@ -389,12 +390,17 @@ public partial class FloatingDropBar : Window
     {
         _collapsed = collapsed;
         CardsScroll.Visibility = _collapsed ? Visibility.Collapsed : Visibility.Visible;
-        StatusText.Visibility = _collapsed ? Visibility.Collapsed : Visibility.Visible;
+        FooterRow.Visibility = _collapsed ? Visibility.Collapsed : Visibility.Visible;
         CollapseBtn.Content = _collapsed ? "+" : "−";
         if (notify)
         {
             LayoutStateChanged?.Invoke(Left, Top, _collapsed);
         }
+    }
+
+    private void UndoMiniBtn_Click(object sender, RoutedEventArgs e)
+    {
+        UndoRequested?.Invoke();
     }
 
     private void OpenMainBtn_Click(object sender, RoutedEventArgs e)

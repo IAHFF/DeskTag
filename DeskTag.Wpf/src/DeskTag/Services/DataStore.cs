@@ -295,6 +295,8 @@ public sealed class DataStore
             existing.MoveMode = updated.MoveMode;
             existing.ConflictPolicy = updated.ConflictPolicy;
             existing.AutoCreateYearMonthSubDir = updated.AutoCreateYearMonthSubDir;
+            existing.RenameTemplate = updated.RenameTemplate?.Trim() ?? string.Empty;
+            existing.DeduplicateByContent = updated.DeduplicateByContent;
             existing.AutoRuleEnabled = updated.AutoRuleEnabled;
             existing.AutoMatchKeywords = updated.AutoMatchKeywords?.Trim() ?? string.Empty;
             existing.AutoMatchExtensions = updated.AutoMatchExtensions?.Trim() ?? string.Empty;
@@ -313,6 +315,8 @@ public sealed class DataStore
             rule.ParentId);
 
         created.AutoCreateYearMonthSubDir = rule.AutoCreateYearMonthSubDir;
+        created.RenameTemplate = rule.RenameTemplate?.Trim() ?? string.Empty;
+        created.DeduplicateByContent = rule.DeduplicateByContent;
         created.AutoRuleEnabled = rule.AutoRuleEnabled;
         created.AutoMatchKeywords = rule.AutoMatchKeywords?.Trim() ?? string.Empty;
         created.AutoMatchExtensions = rule.AutoMatchExtensions?.Trim() ?? string.Empty;
@@ -390,6 +394,12 @@ public sealed class DataStore
             state.MinimizeToTrayOnClose = imported.MinimizeToTrayOnClose;
             state.DropBarAutoHide = imported.DropBarAutoHide;
             state.GlobalHotkeyEnabled = imported.GlobalHotkeyEnabled;
+            state.GlobalHotkeyModifiers = imported.GlobalHotkeyModifiers == 0 ? 0x0001u : imported.GlobalHotkeyModifiers;
+            state.GlobalHotkeyVirtualKey = imported.GlobalHotkeyVirtualKey == 0 ? 0x51u : imported.GlobalHotkeyVirtualKey;
+            state.GlobalHotkeyDisplay = string.IsNullOrWhiteSpace(imported.GlobalHotkeyDisplay) ? "Alt + Q" : imported.GlobalHotkeyDisplay;
+            state.MonitorDownloadsFolder = imported.MonitorDownloadsFolder;
+            state.CustomInboxDir = imported.CustomInboxDir ?? string.Empty;
+            state.UpdateRepoSlug = imported.UpdateRepoSlug ?? string.Empty;
             state.AutoRuleMode = imported.AutoRuleMode;
             state.CooldownHours = imported.CooldownHours;
             state.InitializedDefaults = true;

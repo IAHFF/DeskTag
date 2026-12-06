@@ -51,8 +51,9 @@
                          Height="38"
                          TextChanged="QueryBox_TextChanged"/>
 
-                <TextBlock Grid.Column="2"
-                           Text="Alt+Q"
+                <TextBlock x:Name="HotkeyBadgeText"
+                           Grid.Column="2"
+                           Text="Alt + Q"
                            FontSize="11"
                            Foreground="{DynamicResource TextMutedBrush}"
                            VerticalAlignment="Center"

@@ -36,18 +36,25 @@ public partial class MainWindow : Window
         public override string ToString() => Label;
     }
 
+    private sealed record InboxSourceOption(string Key, string Label, string? DirectoryPath)
+    {
+        public override string ToString() => Label;
+    }
+
     private const string TagReorderFormat = "DeskTag.TagReorder";
 
     private readonly DataStore _store;
     private readonly FileMoverService _mover;
     private readonly GlobalSearchService _searchService;
+    private readonly TagStatsService _statsService;
     private readonly string _desktopDir;
+    private readonly string _downloadsDir;
     private readonly FloatingDropBar _dropBar;
     private readonly QuickSearchWindow _quickSearchWindow;
     private readonly GlobalHotkeyService _hotkeyService = new();
     private readonly Dictionary<FileCategory, ToggleButton> _categoryButtons = new();
 
-    private FileSystemWatcher? _watcher;
+    private readonly List<FileSystemWatcher> _watchers = new();
     private readonly DispatcherTimer _debounceTimer;
     private readonly DispatcherTimer _pendingTimer;
     private readonly DispatcherTimer _autoRuleTimer;
@@ -70,7 +77,9 @@ public partial class MainWindow : Window
         _store = store;
         _mover = mover;
         _searchService = new GlobalSearchService(store);
+        _statsService = new TagStatsService(store);
         _desktopDir = desktopDir ?? ShellIntegration.GetDesktopDirectory();
+        _downloadsDir = ShellIntegration.GetDownloadsDirectory();
 
         AppDataState initState = _store.Load();
 
@@ -78,6 +87,7 @@ public partial class MainWindow : Window
         _dropBar.FilesDropped += OnFilesDroppedToTag;
         _dropBar.TagClicked += OnDropBarTagClicked;
         _dropBar.ToggleMainRequested += ToggleMainWindow;
+        _dropBar.UndoRequested += UndoLatest;
         _dropBar.LayoutStateChanged += OnDropBarLayoutChanged;
         _dropBar.RestoreLayout(
             initState.DropBarLeft,
@@ -108,7 +118,7 @@ public partial class MainWindow : Window
 
         BuildCategoryPills();
         BuildGlobalCategoryFilter();
-        InitDesktopWatcher();
+        RebuildInboxSourcesAndWatchers();
         InitTrayIcon();
         LoadSettingsUi();
         RefreshAll();
@@ -117,13 +127,7 @@ public partial class MainWindow : Window
         DesktopDirText.Text = $"当前监测桌面目录：{_desktopDir}";
         DataFilePathText.Text = $"当前配置文件位置：{_store.FilePath}";
 
-        SourceInitialized += (_, _) =>
-        {
-            if (_store.Load().GlobalHotkeyEnabled)
-            {
-                _hotkeyService.Register(this, OpenQuickSearch);
-            }
-        };
+        SourceInitialized += (_, _) => ApplyConfiguredGlobalHotkey();
 
         if (initState.ShowDropBarOnStart)
         {
@@ -160,31 +164,96 @@ public partial class MainWindow : Window
         _updatingSearchFilters = false;
     }
 
-    private void InitDesktopWatcher()
+    private void RebuildInboxSourcesAndWatchers()
     {
-        if (!Directory.Exists(_desktopDir)) return;
-        try
+        foreach (FileSystemWatcher w in _watchers)
         {
-            _watcher = new FileSystemWatcher(_desktopDir)
-            {
-                IncludeSubdirectories = false,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                EnableRaisingEvents = true,
-            };
-            FileSystemEventHandler trigger = (_, _) => Dispatcher.BeginInvoke(() =>
-            {
-                _debounceTimer.Stop();
-                _debounceTimer.Start();
-            });
-            _watcher.Created += trigger;
-            _watcher.Deleted += trigger;
-            _watcher.Changed += trigger;
-            _watcher.Renamed += (_, _) => trigger(this, null!);
+            try { w.Dispose(); } catch { }
         }
-        catch
+        _watchers.Clear();
+
+        AppDataState state = _store.Load();
+        string? prevKey = (InboxSourceCombo.SelectedItem as InboxSourceOption)?.Key;
+        var options = new List<InboxSourceOption>
         {
-            // 若监控初始化失败，仍可手动刷新
+            new("desktop", "桌面 (Desktop)", _desktopDir),
+        };
+
+        var dirsToWatch = new List<string> { _desktopDir };
+
+        if (state.MonitorDownloadsFolder && Directory.Exists(_downloadsDir))
+        {
+            options.Add(new("downloads", "下载 (Downloads)", _downloadsDir));
+            dirsToWatch.Add(_downloadsDir);
         }
+
+        if (!string.IsNullOrWhiteSpace(state.CustomInboxDir) && Directory.Exists(state.CustomInboxDir))
+        {
+            string label = $"自定义 ({Path.GetFileName(state.CustomInboxDir.TrimEnd('\\'))})";
+            options.Add(new("custom", label, state.CustomInboxDir));
+            dirsToWatch.Add(state.CustomInboxDir);
+        }
+
+        if (options.Count > 1)
+        {
+            options.Add(new("all", "全部已启用收件箱", null));
+        }
+
+        _loadingSettings = true;
+        InboxSourceCombo.ItemsSource = options;
+        int matchIdx = prevKey is null ? 0 : options.FindIndex(o => o.Key == prevKey);
+        InboxSourceCombo.SelectedIndex = matchIdx >= 0 ? matchIdx : 0;
+        _loadingSettings = false;
+
+        foreach (string dir in dirsToWatch.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(dir)) continue;
+            try
+            {
+                var watcher = new FileSystemWatcher(dir)
+                {
+                    IncludeSubdirectories = false,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    EnableRaisingEvents = true,
+                };
+                FileSystemEventHandler trigger = (_, _) => Dispatcher.BeginInvoke(() =>
+                {
+                    _debounceTimer.Stop();
+                    _debounceTimer.Start();
+                });
+                watcher.Created += trigger;
+                watcher.Deleted += trigger;
+                watcher.Changed += trigger;
+                watcher.Renamed += (_, _) => trigger(this, null!);
+                _watchers.Add(watcher);
+            }
+            catch { }
+        }
+    }
+
+    private List<string> GetActiveInboxDirectories()
+    {
+        if (InboxSourceCombo.SelectedItem is InboxSourceOption opt)
+        {
+            if (!string.IsNullOrWhiteSpace(opt.DirectoryPath))
+            {
+                return new List<string> { opt.DirectoryPath };
+            }
+            if (InboxSourceCombo.ItemsSource is List<InboxSourceOption> all)
+            {
+                return all.Where(o => !string.IsNullOrWhiteSpace(o.DirectoryPath))
+                    .Select(o => o.DirectoryPath!)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+        }
+        return new List<string> { _desktopDir };
+    }
+
+    private void InboxSourceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        RefreshDesktop();
     }
 
     private void InitTrayIcon()
@@ -234,6 +303,10 @@ public partial class MainWindow : Window
         MinimizeToTrayCheck.IsChecked = state.MinimizeToTrayOnClose;
         StartupCheck.IsChecked = ShellIntegration.IsStartupEnabled();
         GlobalHotkeyCheck.IsChecked = state.GlobalHotkeyEnabled;
+        HotkeyRecordBox.Text = string.IsNullOrWhiteSpace(state.GlobalHotkeyDisplay) ? "Alt + Q" : state.GlobalHotkeyDisplay;
+        MonitorDownloadsCheck.IsChecked = state.MonitorDownloadsFolder;
+        CustomInboxBox.Text = state.CustomInboxDir;
+        UpdateRepoBox.Text = state.UpdateRepoSlug;
         PortableModeCheck.IsChecked = DataStore.IsPortableMode();
 
         ThemeModeCombo.SelectedIndex = state.Theme switch
@@ -537,6 +610,8 @@ public partial class MainWindow : Window
 
         var badges = new List<string> { tag.ModeDisplay };
         if (tag.AutoCreateYearMonthSubDir) badges.Add("年月");
+        if (!string.IsNullOrWhiteSpace(tag.RenameTemplate)) badges.Add("改名");
+        if (tag.DeduplicateByContent) badges.Add("去重");
         if (tag.AutoRuleEnabled) badges.Add("自动");
         var modeText = new TextBlock
         {
@@ -596,7 +671,16 @@ public partial class MainWindow : Window
 
     private void RefreshDesktop()
     {
-        _allDesktopItems = DesktopClassifier.ScanDesktop(_desktopDir);
+        var merged = new List<DesktopItem>();
+        foreach (string dir in GetActiveInboxDirectories())
+        {
+            merged.AddRange(DesktopClassifier.ScanDesktop(dir));
+        }
+        _allDesktopItems = merged
+            .OrderByDescending(i => i.IsDir)
+            .ThenByDescending(i => i.ModifiedTime)
+            .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
         UpdateCategoryCounts();
         RenderDesktopGrid();
     }
@@ -904,7 +988,34 @@ public partial class MainWindow : Window
         if (e.Source == MainTabs && MainTabs.SelectedItem == GlobalSearchTabItem)
         {
             RefreshGlobalSearch();
+            RefreshTagStatsAsync();
         }
+    }
+
+    private void RefreshTagStats_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshTagStatsAsync();
+    }
+
+    private async void RefreshTagStatsAsync()
+    {
+        TagStatsHeadlineText.Text = "📊 正在统计各标签文件数与磁盘空间占用...";
+        List<TagStorageStat> stats = await _statsService.ComputeAllStatsAsync();
+        int totalFiles = stats.Sum(s => s.FileCount);
+        long totalBytes = stats.Sum(s => s.TotalBytes);
+
+        TagStatsHeadlineText.Text =
+            $"📊 全部标签共归档 {totalFiles} 个文件，总计占用 {DesktopItem.FormatSize(totalBytes, isDir: false)}";
+
+        List<TagStorageStat> top = stats
+            .Where(s => s.FileCount > 0 || s.TotalBytes > 0)
+            .OrderByDescending(s => s.TotalBytes)
+            .Take(5)
+            .ToList();
+
+        TagStatsDetailText.Text = top.Count > 0
+            ? "占用排行：" + string.Join("   |   ", top.Select(s => s.SummaryText))
+            : "各标签目录下暂无已归档文件";
     }
 
     private void GlobalSearchFilter_Changed(object sender, SelectionChangedEventArgs e)
@@ -1179,19 +1290,123 @@ public partial class MainWindow : Window
     {
         bool enable = GlobalHotkeyCheck.IsChecked == true;
         _store.Update(s => s.GlobalHotkeyEnabled = enable);
-        if (enable)
-        {
-            bool ok = _hotkeyService.Register(this, OpenQuickSearch);
-            StatusBarText.Text = ok ? "已启用全局快捷键 Alt + Q" : "注册全局快捷键 Alt + Q 失败（可能被其他软件占用）";
-            if (!ok)
-            {
-                WpfMessageBox.Show(this, "快捷键 Alt + Q 可能被其他软件占用，暂时无法注册。", "快捷键提示", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        }
-        else
+        ApplyConfiguredGlobalHotkey(showWarningOnFail: enable);
+    }
+
+    private void ApplyConfiguredGlobalHotkey(bool showWarningOnFail = false)
+    {
+        AppDataState state = _store.Load();
+        if (!state.GlobalHotkeyEnabled)
         {
             _hotkeyService.Unregister();
-            StatusBarText.Text = "已关闭全局快捷键 Alt + Q";
+            StatusBarText.Text = "已关闭全局快捷键";
+            return;
+        }
+
+        uint mods = state.GlobalHotkeyModifiers == 0 ? GlobalHotkeyService.ModAlt : state.GlobalHotkeyModifiers;
+        uint vk = state.GlobalHotkeyVirtualKey == 0 ? 0x51u : state.GlobalHotkeyVirtualKey;
+        string display = string.IsNullOrWhiteSpace(state.GlobalHotkeyDisplay) ? "Alt + Q" : state.GlobalHotkeyDisplay;
+
+        bool ok = _hotkeyService.Register(this, mods, vk, OpenQuickSearch);
+        StatusBarText.Text = ok ? $"已启用全局快捷键 {display}" : $"注册全局快捷键 {display} 失败（可能被其他软件占用）";
+        if (!ok && showWarningOnFail)
+        {
+            WpfMessageBox.Show(this, $"快捷键 {display} 可能被其他软件占用，请在下方重新录制其他组合键。", "快捷键提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void HotkeyRecordBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (GlobalHotkeyService.TryParseHotkey(Keyboard.Modifiers, key, out uint mods, out uint vk, out string display))
+        {
+            e.Handled = true;
+            HotkeyRecordBox.Text = display;
+            _store.Update(s =>
+            {
+                s.GlobalHotkeyModifiers = mods;
+                s.GlobalHotkeyVirtualKey = vk;
+                s.GlobalHotkeyDisplay = display;
+            });
+            ApplyConfiguredGlobalHotkey(showWarningOnFail: true);
+        }
+    }
+
+    private void ResetHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        HotkeyRecordBox.Text = "Alt + Q";
+        _store.Update(s =>
+        {
+            s.GlobalHotkeyModifiers = GlobalHotkeyService.ModAlt;
+            s.GlobalHotkeyVirtualKey = 0x51;
+            s.GlobalHotkeyDisplay = "Alt + Q";
+        });
+        ApplyConfiguredGlobalHotkey(showWarningOnFail: true);
+    }
+
+    private void MonitorDownloadsCheck_Click(object sender, RoutedEventArgs e)
+    {
+        bool enable = MonitorDownloadsCheck.IsChecked == true;
+        _store.Update(s => s.MonitorDownloadsFolder = enable);
+        RebuildInboxSourcesAndWatchers();
+        RefreshDesktop();
+        StatusBarText.Text = enable ? $"已开启监测下载文件夹：{_downloadsDir}" : "已关闭下载文件夹监测";
+    }
+
+    private void BrowseCustomInbox_Click(object sender, RoutedEventArgs e)
+    {
+        using var dlg = new WinForms.FolderBrowserDialog
+        {
+            Description = "选择要额外作为收件箱监测的文件夹",
+            UseDescriptionForTitle = true,
+        };
+        if (dlg.ShowDialog() == WinForms.DialogResult.OK)
+        {
+            CustomInboxBox.Text = dlg.SelectedPath;
+            _store.Update(s => s.CustomInboxDir = dlg.SelectedPath);
+            RebuildInboxSourcesAndWatchers();
+            RefreshDesktop();
+            StatusBarText.Text = $"已添加额外收件箱：{dlg.SelectedPath}";
+        }
+    }
+
+    private void ClearCustomInbox_Click(object sender, RoutedEventArgs e)
+    {
+        CustomInboxBox.Text = string.Empty;
+        _store.Update(s => s.CustomInboxDir = string.Empty);
+        RebuildInboxSourcesAndWatchers();
+        RefreshDesktop();
+        StatusBarText.Text = "已清空额外收件箱目录";
+    }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        string repo = UpdateRepoBox.Text.Trim();
+        _store.Update(s => s.UpdateRepoSlug = repo);
+
+        CheckUpdateBtn.IsEnabled = false;
+        UpdateStatusText.Text = "正在连接 GitHub Releases 检查最新版本...";
+        try
+        {
+            UpdateCheckResult res = await UpdateCheckService.CheckGitHubReleaseAsync(repo);
+            UpdateStatusText.Text = res.Message;
+            if (res.Success && res.HasUpdate && !string.IsNullOrWhiteSpace(res.ReleaseUrl))
+            {
+                MessageBoxResult open = WpfMessageBox.Show(
+                    this,
+                    $"{res.Message}\n\n是否立即打开 GitHub Release 页面下载最新版？",
+                    "发现新版本",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (open == MessageBoxResult.Yes)
+                {
+                    ShellIntegration.OpenInExplorer(res.ReleaseUrl);
+                }
+            }
+        }
+        finally
+        {
+            CheckUpdateBtn.IsEnabled = true;
         }
     }
 
@@ -1366,7 +1581,8 @@ public partial class MainWindow : Window
 
     private void OpenQuickSearch()
     {
-        _quickSearchWindow.ShowAndFocus();
+        string display = _store.Load().GlobalHotkeyDisplay;
+        _quickSearchWindow.ShowAndFocus(string.IsNullOrWhiteSpace(display) ? "Alt + Q" : display);
     }
 
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -1430,11 +1646,20 @@ public partial class MainWindow : Window
         Activate();
     }
 
+    private void DisposeWatchers()
+    {
+        foreach (FileSystemWatcher w in _watchers)
+        {
+            try { w.Dispose(); } catch { }
+        }
+        _watchers.Clear();
+    }
+
     private void QuitApp()
     {
         _reallyQuit = true;
         _hotkeyService.Dispose();
-        _watcher?.Dispose();
+        DisposeWatchers();
         _pendingTimer.Stop();
         _autoRuleTimer.Stop();
         _quickSearchWindow.Close();
@@ -1456,13 +1681,13 @@ public partial class MainWindow : Window
             _trayIcon?.ShowBalloonTip(
                 2000,
                 "DeskTag",
-                "已最小化到系统托盘，悬浮拖拽栏、右键归档与 Alt+Q 检索继续生效。",
+                "已最小化到系统托盘，悬浮拖拽栏、右键归档与全局检索继续生效。",
                 WinForms.ToolTipIcon.Info);
             return;
         }
 
         _hotkeyService.Dispose();
-        _watcher?.Dispose();
+        DisposeWatchers();
         _pendingTimer.Stop();
         _autoRuleTimer.Stop();
         _quickSearchWindow.Close();

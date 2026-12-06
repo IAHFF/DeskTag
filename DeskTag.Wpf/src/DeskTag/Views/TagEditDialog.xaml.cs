@@ -75,6 +75,8 @@ public partial class TagEditDialog : Window
                 _ => 0,
             };
             YearMonthChk.IsChecked = existing.AutoCreateYearMonthSubDir;
+            DeduplicateChk.IsChecked = existing.DeduplicateByContent;
+            RenameTemplateCombo.Text = existing.RenameTemplate;
             AutoRuleChk.IsChecked = existing.AutoRuleEnabled;
             KeywordsTextBox.Text = existing.AutoMatchKeywords;
             ExtensionsTextBox.Text = existing.AutoMatchExtensions;
@@ -275,6 +277,8 @@ public partial class TagEditDialog : Window
             MoveMode = mode,
             ConflictPolicy = policy,
             AutoCreateYearMonthSubDir = YearMonthChk.IsChecked == true,
+            DeduplicateByContent = DeduplicateChk.IsChecked == true,
+            RenameTemplate = RenameTemplateCombo.Text.Trim(),
             AutoRuleEnabled = AutoRuleChk.IsChecked == true,
             AutoMatchKeywords = KeywordsTextBox.Text.Trim(),
             AutoMatchExtensions = ExtensionsTextBox.Text.Trim(),

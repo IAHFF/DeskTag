@@ -64,6 +64,10 @@ public sealed class TagRule
     public ConflictPolicy ConflictPolicy { get; set; } = ConflictPolicy.Rename;
     /// <summary>是否按当前“年-月”自动创建子目录归档（如 2026-12）。</summary>
     public bool AutoCreateYearMonthSubDir { get; set; }
+    /// <summary>归档自动重命名模板（留空保持原名，支持 {yyyyMMdd}、{yyyy-MM-dd}、{yyyyMM}、{name}）。</summary>
+    public string RenameTemplate { get; set; } = string.Empty;
+    /// <summary>归档时按“文件大小 + SHA256 哈希”检测目标目录是否已有内容完全相同的文件，有则自动跳过。</summary>
+    public bool DeduplicateByContent { get; set; }
     /// <summary>是否启用针对桌面文件的自动归档规则。</summary>
     public bool AutoRuleEnabled { get; set; }
     /// <summary>文件名关键词匹配列表（逗号/分号分隔，如“发票,报销”）。</summary>
@@ -157,8 +161,20 @@ public sealed class AppDataState
     public bool DropBarCollapsed { get; set; }
     public double? DropBarLeft { get; set; }
     public double? DropBarTop { get; set; }
-    /// <summary>是否启用全局快捷键 Alt+Q 随处呼出极简检索。</summary>
+    /// <summary>是否启用全局快捷键随处呼出极简检索。</summary>
     public bool GlobalHotkeyEnabled { get; set; } = true;
+    /// <summary>全局快捷键修饰键（Win32 MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4）。</summary>
+    public uint GlobalHotkeyModifiers { get; set; } = 0x0001; // Alt
+    /// <summary>全局快捷键虚拟键码（默认 VK_Q = 0x51）。</summary>
+    public uint GlobalHotkeyVirtualKey { get; set; } = 0x51; // Q
+    /// <summary>全局快捷键可读文本（如 Alt + Q、Alt + Space）。</summary>
+    public string GlobalHotkeyDisplay { get; set; } = "Alt + Q";
+    /// <summary>是否同时监测 Windows“下载 (Downloads)”文件夹作为收件箱。</summary>
+    public bool MonitorDownloadsFolder { get; set; }
+    /// <summary>用户可选的额外自定义收件箱目录。</summary>
+    public string CustomInboxDir { get; set; } = string.Empty;
+    /// <summary>GitHub Releases 更新检查仓库地址（格式：owner/repo）。</summary>
+    public string UpdateRepoSlug { get; set; } = string.Empty;
     /// <summary>自动归档规则运行模式。</summary>
     public AutoRuleMode AutoRuleMode { get; set; } = AutoRuleMode.Off;
     /// <summary>桌面冷却期（小时）：0 表示立即触发，大于 0 表示文件超过该小时数未修改再自动归档。</summary>
@@ -217,4 +233,17 @@ public sealed class GlobalSearchItem
     public string CategoryDisplay => Category.ToDisplayName();
     public string SizeDisplay => DesktopItem.FormatSize(SizeBytes, IsDir);
     public string ModifiedDisplay => ModifiedTime.ToString("yyyy-MM-dd HH:mm");
+}
+
+/// <summary>单个标签的文件数量与磁盘空间占用统计。</summary>
+public sealed class TagStorageStat
+{
+    public string TagId { get; set; } = string.Empty;
+    public string TagDisplayPath { get; set; } = string.Empty;
+    public int FileCount { get; set; }
+    public int FolderCount { get; set; }
+    public long TotalBytes { get; set; }
+
+    public string SizeDisplay => DesktopItem.FormatSize(TotalBytes, isDir: false);
+    public string SummaryText => $"{TagDisplayPath}：{FileCount} 文件 / {SizeDisplay}";
 }

@@ -20,8 +20,9 @@ public partial class QuickSearchWindow : Window
         _searchService = searchService;
     }
 
-    public void ShowAndFocus()
+    public void ShowAndFocus(string hotkeyDisplay = "Alt + Q")
     {
+        HotkeyBadgeText.Text = hotkeyDisplay;
         // 居中偏上定位，符合 Spotlight / PowerToys Run 肌肉记忆
         Rect workArea = SystemParameters.WorkArea;
         Left = workArea.Left + (workArea.Width - Width) / 2;

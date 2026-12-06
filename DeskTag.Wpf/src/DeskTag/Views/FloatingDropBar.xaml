@@ -73,12 +73,28 @@
                 <StackPanel x:Name="CardsPanel"/>
             </ScrollViewer>
 
-            <TextBlock x:Name="StatusText"
-                       Text="把桌面文件直接拖到标签上"
-                       FontSize="11"
-                       Foreground="{DynamicResource TextMutedBrush}"
-                       TextWrapping="Wrap"
-                       Margin="2,6,2,0"/>
+            <Grid x:Name="FooterRow" Margin="2,6,2,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusText"
+                           Text="把桌面文件直接拖到标签上"
+                           FontSize="11"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"/>
+                <Button x:Name="UndoMiniBtn"
+                        Grid.Column="1"
+                        Content="↩ 撤销"
+                        ToolTip="撤销最近一次归档（退回原位）"
+                        Style="{StaticResource FluentButton}"
+                        Padding="7,2"
+                        FontSize="11"
+                        Margin="6,0,0,0"
+                        VerticalAlignment="Center"
+                        Click="UndoMiniBtn_Click"/>
+            </Grid>
         </StackPanel>
     </Border>
 </Window>

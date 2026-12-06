@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using DeskTag.Models;
 
 namespace DeskTag.Services;
@@ -82,7 +83,24 @@ public sealed class FileMoverService
             return new MoveResult { SourcePath = src, Skipped = true, Message = $"“{name}”已在目标目录中" };
         }
 
-        string dest = Path.Combine(targetDir, name);
+        // 1. 若开启内容级智能去重（仅针对文件）：先按字节大小筛选，再比对 SHA256 哈希
+        if (!isDir && tag.DeduplicateByContent)
+        {
+            string? duplicatePath = FindDuplicateFileByHash(src, targetDir);
+            if (duplicatePath is not null)
+            {
+                return new MoveResult
+                {
+                    SourcePath = src,
+                    Skipped = true,
+                    Message = $"目标目录已存在内容完全相同的文件“{Path.GetFileName(duplicatePath)}”（SHA256 一致），已智能去重跳过",
+                };
+            }
+        }
+
+        // 2. 应用可选归档重命名模板（如 {yyyyMMdd}_{name}）
+        string destName = ApplyRenameTemplate(name, isDir, tag.RenameTemplate);
+        string dest = Path.Combine(targetDir, destName);
         if (File.Exists(dest) || Directory.Exists(dest))
         {
             switch (tag.ConflictPolicy)
@@ -413,6 +431,104 @@ public sealed class FileMoverService
                 return candidate;
             }
             idx++;
+        }
+    }
+
+    /// <summary>应用归档自动重命名模板，支持 {yyyyMMdd}、{yyyy-MM-dd}、{yyyyMM}、{name} 占位符。</summary>
+    public static string ApplyRenameTemplate(string originalName, bool isDir, string? template, DateTime? nowOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            return originalName;
+        }
+
+        DateTime now = nowOverride ?? DateTime.Now;
+        string stem = isDir ? originalName : Path.GetFileNameWithoutExtension(originalName);
+        string ext = isDir ? string.Empty : Path.GetExtension(originalName);
+
+        string rendered = template.Trim()
+            .Replace("{yyyyMMdd}", now.ToString("yyyyMMdd"), StringComparison.OrdinalIgnoreCase)
+            .Replace("{yyyy-MM-dd}", now.ToString("yyyy-MM-dd"), StringComparison.OrdinalIgnoreCase)
+            .Replace("{yyyyMM}", now.ToString("yyyyMM"), StringComparison.OrdinalIgnoreCase)
+            .Replace("{name}", stem, StringComparison.OrdinalIgnoreCase);
+
+        // 若模板中未包含 {name}，则将其作为前缀拼接原文件名，避免所有文件被重命名为同一个名字
+        if (!template.Contains("{name}", StringComparison.OrdinalIgnoreCase))
+        {
+            rendered = $"{rendered}_{stem}";
+        }
+
+        char[] invalid = Path.GetInvalidFileNameChars();
+        string safeStem = new string(rendered.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
+        if (string.IsNullOrEmpty(safeStem))
+        {
+            return originalName;
+        }
+
+        return isDir ? safeStem : safeStem + ext;
+    }
+
+    /// <summary>按“文件大小预筛 + SHA256 哈希精确比对”检查目标目录是否存在内容完全相同的文件。</summary>
+    public static string? FindDuplicateFileByHash(string sourceFilePath, string targetDir)
+    {
+        if (!File.Exists(sourceFilePath) || !Directory.Exists(targetDir))
+        {
+            return null;
+        }
+
+        long srcLen;
+        try { srcLen = new FileInfo(sourceFilePath).Length; } catch { return null; }
+
+        List<FileInfo> sameSizeCandidates = new();
+        try
+        {
+            foreach (FileInfo fi in new DirectoryInfo(targetDir).EnumerateFiles())
+            {
+                if (string.Equals(fi.FullName, sourceFilePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (fi.Length == srcLen)
+                {
+                    sameSizeCandidates.Add(fi);
+                }
+            }
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (sameSizeCandidates.Count == 0)
+        {
+            return null;
+        }
+
+        string? srcHash = ComputeSha256(sourceFilePath);
+        if (srcHash is null) return null;
+
+        foreach (FileInfo candidate in sameSizeCandidates)
+        {
+            string? candHash = ComputeSha256(candidate.FullName);
+            if (candHash is not null && string.Equals(srcHash, candHash, StringComparison.Ordinal))
+            {
+                return candidate.FullName;
+            }
+        }
+        return null;
+    }
+
+    private static string? ComputeSha256(string filePath)
+    {
+        try
+        {
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            byte[] hash = SHA256.HashData(stream);
+            return Convert.ToHexString(hash);
+        }
+        catch
+        {
+            return null;
         }
     }
 

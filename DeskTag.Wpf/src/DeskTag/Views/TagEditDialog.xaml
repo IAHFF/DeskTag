@@ -51,7 +51,26 @@
 
         <CheckBox x:Name="YearMonthChk"
                   Content="按“年-月”自动建子目录归档（例如 2026-12）"
+                  Margin="0,0,0,8"/>
+
+        <CheckBox x:Name="DeduplicateChk"
+                  Content="重复文件智能去重（按大小 + SHA256 内容完全一致时自动跳过）"
                   Margin="0,0,0,10"/>
+
+        <TextBlock Text="归档自动重命名模板（留空保持原名，支持 {yyyyMMdd}、{yyyy-MM-dd}、{name}）"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextSecondaryBrush}"
+                   Margin="0,0,0,4"/>
+        <ComboBox x:Name="RenameTemplateCombo"
+                  IsEditable="True"
+                  Height="32"
+                  Margin="0,0,0,12"
+                  VerticalContentAlignment="Center">
+            <ComboBoxItem Content=""/>
+            <ComboBoxItem Content="{}{yyyyMMdd}_{name}"/>
+            <ComboBoxItem Content="{}{yyyy-MM-dd}_{name}"/>
+            <ComboBoxItem Content="{}{yyyyMM}_{name}"/>
+        </ComboBox>
 
         <Border Background="{DynamicResource BgSurfaceBrush}"
                 BorderBrush="{DynamicResource BorderSubtleBrush}"

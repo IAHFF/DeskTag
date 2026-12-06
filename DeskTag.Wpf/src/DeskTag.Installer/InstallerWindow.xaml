@@ -1,7 +1,7 @@
 <Window x:Class="DeskTag.Installer.InstallerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="DeskTag v1.0 安装程序"
+        Title="DeskTag v3.0 安装程序"
         Icon="pack://application:,,,/Assets/desktag-setup.ico"
         Width="560"
         SizeToContent="Height"
@@ -83,7 +83,7 @@
                 </LinearGradientBrush>
             </Border.Background>
             <StackPanel>
-                <TextBlock Text="DeskTag v1.0 安装向导"
+                <TextBlock Text="DeskTag v3.0 安装向导"
                            FontSize="22"
                            FontWeight="Bold"
                            Foreground="#FFFFFF"/>

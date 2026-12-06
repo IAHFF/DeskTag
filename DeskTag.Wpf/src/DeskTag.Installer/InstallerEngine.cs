@@ -272,7 +272,7 @@ public static class InstallerEngine
         long sizeKb = File.Exists(targetExe) ? Math.Max(1, new FileInfo(targetExe).Length / 1024) : 256;
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallRegKey);
         key.SetValue("DisplayName", "DeskTag - 桌面标签分类与归档", RegistryValueKind.String);
-        key.SetValue("DisplayVersion", "1.0.0", RegistryValueKind.String);
+        key.SetValue("DisplayVersion", "3.0.0", RegistryValueKind.String);
         key.SetValue("Publisher", "DeskTag", RegistryValueKind.String);
         key.SetValue("InstallLocation", installDir, RegistryValueKind.String);
         key.SetValue("DisplayIcon", targetExe, RegistryValueKind.String);

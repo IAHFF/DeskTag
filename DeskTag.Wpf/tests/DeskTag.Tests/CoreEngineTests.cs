@@ -368,6 +368,78 @@ public sealed class CoreEngineTests : IDisposable
         Assert.Equal(new[] { "标签C", "标签A", "标签B" }, freshStore.ListTags().Select(t => t.Name).ToArray());
     }
 
+    [Fact]
+    public void RenameTemplate_AndSha256Deduplication_WorkCorrectly()
+    {
+        string targetDir = Path.Combine(_archive, "Reports");
+        TagRule tag = _store.AddTag(new TagRule
+        {
+            Name = "周报",
+            TargetDir = targetDir,
+            RenameTemplate = "{yyyyMMdd}_{name}",
+            DeduplicateByContent = true,
+        });
+
+        string f1 = Path.Combine(_desktop, "总结.txt");
+        File.WriteAllText(f1, "same-content-bytes");
+        MoveResult r1 = _mover.MoveItem(f1, tag);
+        Assert.True(r1.Ok);
+        string expectedName = $"{DateTime.Now:yyyyMMdd}_总结.txt";
+        Assert.True(File.Exists(Path.Combine(targetDir, expectedName)));
+
+        // 再放一个文件名不同但内容完全一致的文件，开启去重后应自动跳过
+        string f2 = Path.Combine(_desktop, "总结副本.txt");
+        File.WriteAllText(f2, "same-content-bytes");
+        MoveResult r2 = _mover.MoveItem(f2, tag);
+        Assert.True(r2.Skipped);
+        Assert.Contains("SHA256", r2.Message);
+        Assert.True(File.Exists(f2));
+    }
+
+    [Fact]
+    public void TagStatsService_ComputesFileCountAndBytesWithoutDoubleCountingSubTags()
+    {
+        string workDir = Path.Combine(_archive, "StatsWork");
+        string subDir = Path.Combine(workDir, "Sub");
+        Directory.CreateDirectory(subDir);
+
+        TagRule work = _store.AddTag("工作", workDir);
+        TagRule sub = _store.AddTag("子项", subDir, parentId: work.Id);
+
+        File.WriteAllBytes(Path.Combine(workDir, "a.bin"), new byte[100]);
+        File.WriteAllBytes(Path.Combine(subDir, "b.bin"), new byte[250]);
+
+        var statsSvc = new TagStatsService(_store);
+        List<TagStorageStat> stats = statsSvc.ComputeAllStats();
+
+        TagStorageStat workStat = stats.Single(s => s.TagId == work.Id);
+        TagStorageStat subStat = stats.Single(s => s.TagId == sub.Id);
+        Assert.Equal(1, workStat.FileCount);
+        Assert.Equal(100, workStat.TotalBytes);
+        Assert.Equal(1, subStat.FileCount);
+        Assert.Equal(250, subStat.TotalBytes);
+    }
+
+    [Fact]
+    public void UpdateCheckService_ParsesGitHubReleaseAndComparesVersions()
+    {
+        string sampleJson = """
+            {
+              "tag_name": "v3.2.0",
+              "html_url": "https://github.com/demo/DeskTag/releases/tag/v3.2.0",
+              "body": "Release notes"
+            }
+            """;
+        UpdateCheckResult newer = UpdateCheckService.ParseReleaseJson(sampleJson, "3.0.0");
+        Assert.True(newer.Success);
+        Assert.True(newer.HasUpdate);
+        Assert.Equal("3.2.0", newer.LatestVersion);
+
+        UpdateCheckResult same = UpdateCheckService.ParseReleaseJson(sampleJson, "3.2.0");
+        Assert.True(same.Success);
+        Assert.False(same.HasUpdate);
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);
