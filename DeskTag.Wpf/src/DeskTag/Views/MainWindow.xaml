@@ -8,7 +8,7 @@
         MinWidth="920"
         MinHeight="580"
         WindowStartupLocation="CenterScreen"
-        Background="{StaticResource BgCanvasBrush}"
+        Background="{DynamicResource BgCanvasBrush}"
         FontFamily="Microsoft YaHei UI, Segoe UI"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Grid>
@@ -25,8 +25,8 @@
 
             <!-- 左侧：标签管理与拖拽归档侧边栏 -->
             <Border Grid.Column="0"
-                    Background="#FFFFFF"
-                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    Background="{DynamicResource BgSurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="0,0,1,0">
                 <Grid Margin="14,16,14,14">
                     <Grid.RowDefinitions>
@@ -40,12 +40,12 @@
                     <TextBlock Text="DeskTag 标签"
                                FontSize="19"
                                FontWeight="Bold"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                               Foreground="{DynamicResource TextPrimaryBrush}"/>
 
                     <TextBlock Grid.Row="1"
                                Text="把桌面文件拖到任意标签，即刻移动到对应目录"
                                FontSize="12"
-                               Foreground="{StaticResource TextMutedBrush}"
+                               Foreground="{DynamicResource TextMutedBrush}"
                                TextWrapping="Wrap"
                                Margin="0,4,0,12"/>
 
@@ -339,83 +339,116 @@
 
                 <!-- Tab 4: 系统集成与设置 -->
                 <TabItem Header="系统集成与设置">
-                    <StackPanel Margin="0,14,0,0">
-                        <!-- 右键菜单卡片 -->
-                        <Border Background="#FFFFFF"
-                                BorderBrush="{StaticResource BorderSubtleBrush}"
-                                BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="18,16"
-                                Margin="0,0,0,14">
-                            <StackPanel>
-                                <TextBlock Text="Windows 右键菜单集成（免管理员权限）"
-                                           FontSize="14"
-                                           FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextPrimaryBrush}"/>
-                                <TextBlock Text="注册后，在桌面或资源管理器中右键任意文件或文件夹，即可选择“DeskTag：贴标签并归档...”直接移动。"
-                                           FontSize="12"
-                                           Foreground="{StaticResource TextMutedBrush}"
-                                           Margin="0,6,0,12"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="CtxStatusText" VerticalAlignment="Center" FontWeight="SemiBold"/>
-                                    <Button Grid.Column="1" Content="注册右键菜单" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="RegisterCtx_Click"/>
-                                    <Button Grid.Column="2" Content="卸载右键菜单" Style="{StaticResource FluentButton}" Click="UnregisterCtx_Click"/>
-                                </Grid>
-                            </StackPanel>
-                        </Border>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,14,0,0">
+                            <!-- 右键菜单卡片 -->
+                            <Border Background="{DynamicResource BgSurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="18,16"
+                                    Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="Windows 右键菜单集成（免管理员权限）"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="注册后，在桌面或资源管理器中右键任意文件或文件夹，即可选择“DeskTag：贴标签并归档...”直接移动。"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,6,0,12"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="CtxStatusText" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                        <Button Grid.Column="1" Content="注册右键菜单" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="RegisterCtx_Click"/>
+                                        <Button Grid.Column="2" Content="卸载右键菜单" Style="{StaticResource FluentButton}" Click="UnregisterCtx_Click"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- 常规设置卡片 -->
-                        <Border Background="#FFFFFF"
-                                BorderBrush="{StaticResource BorderSubtleBrush}"
-                                BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="18,16">
-                            <StackPanel>
-                                <TextBlock Text="桌面监测与常规选项"
-                                           FontSize="14"
-                                           FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextPrimaryBrush}"
-                                           Margin="0,0,0,10"/>
+                            <!-- 外观与常规设置卡片 -->
+                            <Border Background="{DynamicResource BgSurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="18,16">
+                                <StackPanel>
+                                    <TextBlock Text="外观、浮窗与常规选项"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               Margin="0,0,0,12"/>
 
-                                <Grid Margin="0,0,0,12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="DesktopDirText" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}"/>
-                                    <Button Grid.Column="1" Content="打开桌面文件夹" Style="{StaticResource FluentButton}" Click="OpenDesktopDir_Click"/>
-                                </Grid>
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="DesktopDirText" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        <Button Grid.Column="1" Content="打开桌面文件夹" Style="{StaticResource FluentButton}" Click="OpenDesktopDir_Click"/>
+                                    </Grid>
 
-                                <CheckBox x:Name="ShowDropBarCheck"
-                                          Content="启动时自动显示桌面悬浮拖拽栏"
-                                          Margin="0,0,0,8"
-                                          Click="ShowDropBarCheck_Click"/>
+                                    <Grid Margin="0,0,0,14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="200"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="界面主题："
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   Margin="0,0,10,0"/>
+                                        <ComboBox x:Name="ThemeModeCombo"
+                                                  Grid.Column="1"
+                                                  Height="32"
+                                                  VerticalContentAlignment="Center"
+                                                  SelectionChanged="ThemeModeCombo_SelectionChanged">
+                                            <ComboBoxItem Content="跟随 Windows 系统主题" Tag="System"/>
+                                            <ComboBoxItem Content="浅色模式" Tag="Light"/>
+                                            <ComboBoxItem Content="深色模式" Tag="Dark"/>
+                                        </ComboBox>
+                                    </Grid>
 
-                                <CheckBox x:Name="MinimizeToTrayCheck"
-                                          Content="关闭主窗口时最小化到系统托盘（推荐，保持后台运行）"
-                                          Click="MinimizeToTrayCheck_Click"/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
+                                    <CheckBox x:Name="ShowDropBarCheck"
+                                              Content="启动时自动显示桌面悬浮拖拽栏"
+                                              Margin="0,0,0,8"
+                                              Click="ShowDropBarCheck_Click"/>
+
+                                    <CheckBox x:Name="DropBarAutoHideCheck"
+                                              Content="浮窗贴近屏幕左右边缘时自动隐藏（鼠标或拖入文件靠近边缘自动滑出）"
+                                              Margin="0,0,0,8"
+                                              Click="DropBarAutoHideCheck_Click"/>
+
+                                    <CheckBox x:Name="StartupCheck"
+                                              Content="开机自动启动 DeskTag"
+                                              Margin="0,0,0,8"
+                                              Click="StartupCheck_Click"/>
+
+                                    <CheckBox x:Name="MinimizeToTrayCheck"
+                                              Content="关闭主窗口时最小化到系统托盘（推荐，保持后台运行）"
+                                              Click="MinimizeToTrayCheck_Click"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
                 </TabItem>
             </TabControl>
         </Grid>
 
         <!-- 底部状态栏 -->
         <Border Grid.Row="1"
-                Background="#FFFFFF"
-                BorderBrush="{StaticResource BorderSubtleBrush}"
+                Background="{DynamicResource BgSurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="14,0">
             <TextBlock x:Name="StatusBarText"
                        VerticalAlignment="Center"
                        FontSize="12"
-                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                       Foreground="{DynamicResource TextSecondaryBrush}"/>
         </Border>
     </Grid>
 </Window>

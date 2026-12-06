@@ -110,12 +110,25 @@ public sealed class PendingTask
     public string CreatedAt { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 }
 
+/// <summary>界面主题模式。</summary>
+public enum ThemeMode
+{
+    System = 0,
+    Light = 1,
+    Dark = 2,
+}
+
 /// <summary>应用持久化状态根对象。</summary>
 public sealed class AppDataState
 {
     public bool InitializedDefaults { get; set; }
     public bool ShowDropBarOnStart { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
+    public ThemeMode Theme { get; set; } = ThemeMode.System;
+    public bool DropBarAutoHide { get; set; } = true;
+    public bool DropBarCollapsed { get; set; }
+    public double? DropBarLeft { get; set; }
+    public double? DropBarTop { get; set; }
     public List<TagRule> Tags { get; set; } = new();
     public List<MoveRecord> History { get; set; } = new();
     public List<PendingTask> PendingTasks { get; set; } = new();

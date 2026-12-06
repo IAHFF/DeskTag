@@ -53,6 +53,8 @@ public partial class MainWindow : Window
     private WpfPoint _dragStartPoint;
     private bool _reallyQuit;
     private bool _updatingSearchFilters;
+    private bool _loadingSettings;
+    private bool _isMovingBatch;
 
     public MainWindow(DataStore store, FileMoverService mover, string? desktopDir = null)
     {
@@ -62,10 +64,20 @@ public partial class MainWindow : Window
         _searchService = new GlobalSearchService(store);
         _desktopDir = desktopDir ?? ShellIntegration.GetDesktopDirectory();
 
+        AppDataState initState = _store.Load();
+
         _dropBar = new FloatingDropBar();
         _dropBar.FilesDropped += OnFilesDroppedToTag;
         _dropBar.TagClicked += OnDropBarTagClicked;
         _dropBar.ToggleMainRequested += ToggleMainWindow;
+        _dropBar.LayoutStateChanged += OnDropBarLayoutChanged;
+        _dropBar.RestoreLayout(
+            initState.DropBarLeft,
+            initState.DropBarTop,
+            initState.DropBarCollapsed,
+            initState.DropBarAutoHide);
+
+        ThemeService.ThemeChanged += _ => Dispatcher.BeginInvoke(RefreshTags);
 
         _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         _debounceTimer.Tick += (_, _) =>
@@ -88,7 +100,7 @@ public partial class MainWindow : Window
         StatusBarText.Text = $"正在监测桌面：{_desktopDir}";
         DesktopDirText.Text = $"当前监测桌面目录：{_desktopDir}";
 
-        if (_store.Load().ShowDropBarOnStart)
+        if (initState.ShowDropBarOnStart)
         {
             _dropBar.Show();
         }
@@ -189,10 +201,30 @@ public partial class MainWindow : Window
 
     private void LoadSettingsUi()
     {
+        _loadingSettings = true;
         AppDataState state = _store.Load();
         ShowDropBarCheck.IsChecked = state.ShowDropBarOnStart;
+        DropBarAutoHideCheck.IsChecked = state.DropBarAutoHide;
         MinimizeToTrayCheck.IsChecked = state.MinimizeToTrayOnClose;
+        StartupCheck.IsChecked = ShellIntegration.IsStartupEnabled();
+        ThemeModeCombo.SelectedIndex = state.Theme switch
+        {
+            ThemeMode.Light => 1,
+            ThemeMode.Dark => 2,
+            _ => 0,
+        };
+        _loadingSettings = false;
         RefreshContextMenuStatus();
+    }
+
+    private void OnDropBarLayoutChanged(double left, double top, bool collapsed)
+    {
+        _store.Update(s =>
+        {
+            s.DropBarLeft = left;
+            s.DropBarTop = top;
+            s.DropBarCollapsed = collapsed;
+        });
     }
 
     #endregion
@@ -275,9 +307,10 @@ public partial class MainWindow : Window
     {
         WpfColor accentColor = ParseColorOrDefault(tag.Color);
         var accentBrush = new SolidColorBrush(accentColor);
-        var normalBg = new SolidColorBrush(Colors.White);
-        var dragBg = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#EFF6FF"));
-        var normalBorder = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#E2E8F0"));
+        var normalBg = (WpfBrush)FindResource("BgSurfaceBrush");
+        var dragBg = (WpfBrush)FindResource("AccentSoftBrush");
+        var normalBorder = (WpfBrush)FindResource("BorderSubtleBrush");
+        var mutedBrush = (WpfBrush)FindResource("TextMutedBrush");
 
         // 子标签向右缩进，直观区分主标签与子标签层级
         var wrapper = new StackPanel
@@ -316,7 +349,7 @@ public partial class MainWindow : Window
         {
             Text = "拖入文件/文件夹到此归档",
             FontSize = 11,
-            Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8")),
+            Foreground = mutedBrush,
             Margin = new Thickness(0, 2, 0, 0),
         };
 
@@ -385,7 +418,7 @@ public partial class MainWindow : Window
             card.BorderBrush = normalBorder;
             card.BorderThickness = new Thickness(1);
             hintText.Text = "拖入文件/文件夹到此归档";
-            hintText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8"));
+            hintText.Foreground = mutedBrush;
         };
         card.Drop += (_, e) =>
         {
@@ -393,7 +426,7 @@ public partial class MainWindow : Window
             card.BorderBrush = normalBorder;
             card.BorderThickness = new Thickness(1);
             hintText.Text = "拖入文件/文件夹到此归档";
-            hintText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8"));
+            hintText.Foreground = mutedBrush;
 
             if (e.Data.GetDataPresent(WpfDataFormats.FileDrop) &&
                 e.Data.GetData(WpfDataFormats.FileDrop) is string[] files &&
@@ -545,28 +578,51 @@ public partial class MainWindow : Window
         ExecuteMove(paths, tag);
     }
 
-    private void ExecuteMove(List<string> paths, TagRule tag)
+    private async void ExecuteMove(List<string> paths, TagRule tag)
     {
-        BatchMoveSummary summary = _mover.MoveItems(paths, tag);
-        var parts = new List<string>();
-        if (summary.Succeeded.Count > 0) parts.Add($"已归档 {summary.Succeeded.Count} 项到 #{tag.Name}");
-        if (summary.Queued.Count > 0) parts.Add($"{summary.Queued.Count} 项被占用已入队");
-        if (summary.Skipped.Count > 0) parts.Add($"跳过 {summary.Skipped.Count} 项");
-        if (summary.Failed.Count > 0) parts.Add($"失败 {summary.Failed.Count} 项");
-
-        string msg = parts.Count > 0 ? string.Join("，", parts) : "没有可处理的项目";
-        StatusBarText.Text = msg;
-        _dropBar.ShowFeedback(msg);
-
-        RefreshDesktop();
-        RefreshGlobalSearch();
-        RefreshHistory();
-        RefreshPending();
-
-        if (summary.Failed.Count > 0)
+        if (paths.Count == 0) return;
+        if (_isMovingBatch)
         {
-            string details = string.Join("\n", summary.Failed.Take(5).Select(r => r.Message));
-            WpfMessageBox.Show(this, details, "部分归档失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            StatusBarText.Text = "正在执行上一批归档，请稍候...";
+            _dropBar.ShowFeedback("正在归档中，请稍候...");
+            return;
+        }
+
+        _isMovingBatch = true;
+        try
+        {
+            var progress = new Progress<MoveProgressInfo>(p =>
+            {
+                string text = $"正在归档 ({p.CurrentIndex}/{p.TotalCount})：{p.ItemName} → {tag.EffectiveDisplayPath}";
+                StatusBarText.Text = text;
+                _dropBar.ShowFeedback($"正在归档 ({p.CurrentIndex}/{p.TotalCount})...");
+            });
+
+            BatchMoveSummary summary = await _mover.MoveItemsAsync(paths, tag, progress);
+            var parts = new List<string>();
+            if (summary.Succeeded.Count > 0) parts.Add($"已归档 {summary.Succeeded.Count} 项到 {tag.EffectiveDisplayPath}");
+            if (summary.Queued.Count > 0) parts.Add($"{summary.Queued.Count} 项被占用已入队");
+            if (summary.Skipped.Count > 0) parts.Add($"跳过 {summary.Skipped.Count} 项");
+            if (summary.Failed.Count > 0) parts.Add($"失败 {summary.Failed.Count} 项");
+
+            string msg = parts.Count > 0 ? string.Join("，", parts) : "没有可处理的项目";
+            StatusBarText.Text = msg;
+            _dropBar.ShowFeedback(msg);
+
+            RefreshDesktop();
+            RefreshGlobalSearch();
+            RefreshHistory();
+            RefreshPending();
+
+            if (summary.Failed.Count > 0)
+            {
+                string details = string.Join("\n", summary.Failed.Take(5).Select(r => r.Message));
+                WpfMessageBox.Show(this, details, "部分归档失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            _isMovingBatch = false;
         }
     }
 
@@ -651,6 +707,7 @@ public partial class MainWindow : Window
     private void OpenCreateTagDialog(string? defaultParentId)
     {
         var dlg = new TagEditDialog(_store.ListRootTags(), existing: null, defaultParentId: defaultParentId) { Owner = this };
+        ThemeService.ApplyWindowTitleBarTheme(dlg);
         if (dlg.ShowDialog() == true)
         {
             TagRule r = dlg.ResultTag;
@@ -672,6 +729,7 @@ public partial class MainWindow : Window
     {
         bool hasChildren = !tag.IsSubTag && _store.ListChildTags(tag.Id).Count > 0;
         var dlg = new TagEditDialog(_store.ListRootTags(), existing: tag, hasChildren: hasChildren) { Owner = this };
+        ThemeService.ApplyWindowTitleBarTheme(dlg);
         if (dlg.ShowDialog() == true)
         {
             try
@@ -766,6 +824,7 @@ public partial class MainWindow : Window
             return;
         }
         var dlg = new QuickTagDialog(_store, _mover, paths) { Owner = this };
+        ThemeService.ApplyWindowTitleBarTheme(dlg);
         if (dlg.ShowDialog() == true)
         {
             RefreshDesktop();
@@ -903,8 +962,53 @@ public partial class MainWindow : Window
     {
         bool show = ShowDropBarCheck.IsChecked == true;
         _store.Update(s => s.ShowDropBarOnStart = show);
-        if (show) _dropBar.Show();
-        else _dropBar.Hide();
+        if (show)
+        {
+            _dropBar.Show();
+            _dropBar.SlideOutFromEdge();
+        }
+        else
+        {
+            _dropBar.Hide();
+        }
+    }
+
+    private void DropBarAutoHideCheck_Click(object sender, RoutedEventArgs e)
+    {
+        bool autoHide = DropBarAutoHideCheck.IsChecked == true;
+        _store.Update(s => s.DropBarAutoHide = autoHide);
+        _dropBar.AutoHideEnabled = autoHide;
+    }
+
+    private void StartupCheck_Click(object sender, RoutedEventArgs e)
+    {
+        bool enable = StartupCheck.IsChecked == true;
+        var (ok, msg) = ShellIntegration.SetStartupEnabled(enable);
+        StatusBarText.Text = msg;
+        if (!ok)
+        {
+            StartupCheck.IsChecked = !enable;
+            WpfMessageBox.Show(this, msg, "开机自启设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void ThemeModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        ThemeMode mode = ThemeModeCombo.SelectedIndex switch
+        {
+            1 => ThemeMode.Light,
+            2 => ThemeMode.Dark,
+            _ => ThemeMode.System,
+        };
+        _store.Update(s => s.Theme = mode);
+        ThemeService.ApplyTheme(mode);
+        StatusBarText.Text = mode switch
+        {
+            ThemeMode.Dark => "已切换为深色模式",
+            ThemeMode.Light => "已切换为浅色模式",
+            _ => "已切换为跟随 Windows 系统主题",
+        };
     }
 
     private void MinimizeToTrayCheck_Click(object sender, RoutedEventArgs e)

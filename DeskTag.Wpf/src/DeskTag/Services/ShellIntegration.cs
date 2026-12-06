@@ -10,6 +10,8 @@ public static class ShellIntegration
 {
     private const string ContextMenuKeyName = "DeskTagArchive";
     private const string ContextMenuLabel = "DeskTag：贴标签并归档...";
+    private const string StartupRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupValueName = "DeskTag";
     private static readonly string[] ContextMenuRoots =
     {
         @"Software\Classes\*\shell",
@@ -153,6 +155,46 @@ public static class ShellIntegration
         catch (Exception ex)
         {
             return (false, $"移除右键菜单失败：{ex.Message}");
+        }
+    }
+
+    public static bool IsStartupEnabled()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(StartupRegKey, writable: false);
+            return key?.GetValue(StartupValueName) is string val && !string.IsNullOrWhiteSpace(val);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>在 HKCU Run 项中开启或关闭开机自动启动（免管理员权限）。</summary>
+    public static (bool Ok, string Message) SetStartupEnabled(bool enable)
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(StartupRegKey, writable: true);
+            if (key is null) return (false, "无法访问当前用户启动项注册表");
+
+            if (enable)
+            {
+                string exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(exePath)) return (false, "无法获取程序路径");
+                key.SetValue(StartupValueName, $"\"{exePath}\"", RegistryValueKind.String);
+                return (true, "已开启开机自动启动");
+            }
+            else
+            {
+                key.DeleteValue(StartupValueName, throwOnMissingValue: false);
+                return (true, "已关闭开机自动启动");
+            }
+        }
+        catch (Exception ex)
+        {
+            return (false, $"设置开机自启失败：{ex.Message}");
         }
     }
 }

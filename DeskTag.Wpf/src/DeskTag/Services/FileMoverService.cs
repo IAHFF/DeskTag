@@ -13,6 +13,8 @@ public sealed class MoveResult
     public MoveRecord? Record { get; init; }
 }
 
+public readonly record struct MoveProgressInfo(int CurrentIndex, int TotalCount, string ItemName);
+
 public sealed class BatchMoveSummary
 {
     public List<MoveResult> Succeeded { get; } = new();
@@ -186,6 +188,35 @@ public sealed class FileMoverService
             else summary.Failed.Add(res);
         }
         return summary;
+    }
+
+    /// <summary>
+    /// 后台异步批量移动（跨盘搬运大文件/大文件夹时不阻塞 UI 线程，并实时上报进度）。
+    /// </summary>
+    public Task<BatchMoveSummary> MoveItemsAsync(
+        IReadOnlyList<string> sourcePaths,
+        TagRule tag,
+        IProgress<MoveProgressInfo>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.Run(() =>
+        {
+            var summary = new BatchMoveSummary();
+            int total = sourcePaths.Count;
+            for (int i = 0; i < total; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string path = sourcePaths[i];
+                progress?.Report(new MoveProgressInfo(i + 1, total, Path.GetFileName(path)));
+
+                MoveResult res = MoveItem(path, tag);
+                if (res.Ok) summary.Succeeded.Add(res);
+                else if (res.Queued) summary.Queued.Add(res);
+                else if (res.Skipped) summary.Skipped.Add(res);
+                else summary.Failed.Add(res);
+            }
+            return summary;
+        }, cancellationToken);
     }
 
     public (bool Ok, string Message) UndoRecord(string recordId)

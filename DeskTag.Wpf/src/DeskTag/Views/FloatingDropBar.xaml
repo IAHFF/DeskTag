@@ -10,15 +10,20 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        FontFamily="Microsoft YaHei UI, Segoe UI">
-    <Border Margin="8"
-            Background="#F5F8FAFC"
-            BorderBrush="#CBD5E1"
+        AllowDrop="True"
+        FontFamily="Microsoft YaHei UI, Segoe UI"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave"
+        PreviewDragEnter="Window_PreviewDragEnter">
+    <Border x:Name="OuterFrame"
+            Margin="8"
+            Background="{DynamicResource BgDropBarBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
             BorderThickness="1"
             CornerRadius="12"
             MouseLeftButtonDown="Container_MouseLeftButtonDown">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.14" Color="#0F172A"/>
+            <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.18" Color="#000000"/>
         </Border.Effect>
 
         <StackPanel Margin="10,9,10,10">
@@ -34,7 +39,7 @@
                 <TextBlock Text="DeskTag 拖拽归档"
                            FontWeight="Bold"
                            FontSize="12"
-                           Foreground="#334155"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
                            VerticalAlignment="Center"/>
 
                 <Button x:Name="CollapseBtn"
@@ -71,7 +76,7 @@
             <TextBlock x:Name="StatusText"
                        Text="把桌面文件直接拖到标签上"
                        FontSize="11"
-                       Foreground="#64748B"
+                       Foreground="{DynamicResource TextMutedBrush}"
                        TextWrapping="Wrap"
                        Margin="2,6,2,0"/>
         </StackPanel>

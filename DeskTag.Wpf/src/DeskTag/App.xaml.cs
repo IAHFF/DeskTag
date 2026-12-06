@@ -8,27 +8,53 @@ namespace DeskTag;
 
 public partial class App : WpfApp
 {
+    private SingleInstanceGuard? _singleInstance;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
         var store = new DataStore();
         store.EnsureDefaultTags();
+        ThemeService.ApplyTheme(store.Load().Theme);
+
         var mover = new FileMoverService(store);
 
-        // 检查是否为 Windows 右键菜单唤起的快速贴标签模式：DeskTag.exe --tag-files <path1> ...
+        // 右键菜单唤起的快速贴标签模式允许独立运行，不受单实例限制
         List<string> tagFiles = ParseTagFilesArg(e.Args);
         if (tagFiles.Count > 0)
         {
             var quickDlg = new QuickTagDialog(store, mover, tagFiles);
+            ThemeService.ApplyWindowTitleBarTheme(quickDlg);
             quickDlg.ShowDialog();
+            Shutdown(0);
+            return;
+        }
+
+        // 主程序单实例防多开：若已有实例在运行，唤醒已有主窗口并静默退出
+        _singleInstance = new SingleInstanceGuard();
+        if (!_singleInstance.IsPrimaryInstance)
+        {
+            SingleInstanceGuard.NotifyPrimaryInstance();
+            _singleInstance.Dispose();
             Shutdown(0);
             return;
         }
 
         var mainWindow = new MainWindow(store, mover);
         MainWindow = mainWindow;
+        ThemeService.ApplyWindowTitleBarTheme(mainWindow);
+
+        _singleInstance.StartListening(() =>
+            Dispatcher.BeginInvoke(() => mainWindow.ShowAndActivate()));
+
         mainWindow.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _singleInstance?.Dispose();
+        base.OnExit(e);
     }
 
     private static List<string> ParseTagFilesArg(string[] args)

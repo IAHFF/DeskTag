@@ -2,39 +2,101 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using DeskTag.Models;
+using DeskTag.Services;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfColor = System.Windows.Media.Color;
 using WpfColorConverter = System.Windows.Media.ColorConverter;
 using WpfDataFormats = System.Windows.DataFormats;
 using WpfDragDropEffects = System.Windows.DragDropEffects;
-using WpfDragEventArgs = System.Windows.DragEventArgs;
 
 namespace DeskTag.Views;
 
 public partial class FloatingDropBar : Window
 {
+    private enum DockSide { None, Left, Right }
+
+    private const double EdgeSnapThreshold = 26.0;
+    private const double PeekVisibleWidth = 14.0;
+
+    private readonly DispatcherTimer _autoHideTimer;
+    private List<TagRule> _currentTags = new();
     private bool _collapsed;
+    private bool _autoHideEnabled = true;
+    private bool _isAutoHidden;
+    private DockSide _dockSide = DockSide.Right;
 
     public event Action<string, List<string>>? FilesDropped;
     public event Action<TagRule>? TagClicked;
     public event Action? ToggleMainRequested;
+    public event Action<double, double, bool>? LayoutStateChanged;
 
     public FloatingDropBar()
     {
         InitializeComponent();
+
+        _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _autoHideTimer.Tick += (_, _) =>
+        {
+            _autoHideTimer.Stop();
+            TryAutoHideToEdge();
+        };
+
+        ThemeService.ThemeChanged += _ => Dispatcher.BeginInvoke(() => SetTags(_currentTags));
         DockToRightEdge();
+    }
+
+    public bool AutoHideEnabled
+    {
+        get => _autoHideEnabled;
+        set
+        {
+            _autoHideEnabled = value;
+            if (!value && _isAutoHidden)
+            {
+                SlideOutFromEdge();
+            }
+            else if (value && IsVisible && !IsMouseOver)
+            {
+                DetectDockSide();
+                if (_dockSide != DockSide.None) _autoHideTimer.Start();
+            }
+        }
+    }
+
+    /// <summary>恢复上次保存的坐标与折叠状态，并自动夹紧到当前屏幕工作区内。</summary>
+    public void RestoreLayout(double? savedLeft, double? savedTop, bool collapsed, bool autoHide)
+    {
+        _autoHideEnabled = autoHide;
+        ApplyCollapsedState(collapsed, notify: false);
+
+        Rect workArea = SystemParameters.WorkArea;
+        if (savedLeft.HasValue && savedTop.HasValue)
+        {
+            double clampedLeft = Math.Clamp(savedLeft.Value, workArea.Left, Math.Max(workArea.Left, workArea.Right - Width));
+            double clampedTop = Math.Clamp(savedTop.Value, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - 60));
+            Left = clampedLeft;
+            Top = clampedTop;
+            DetectDockSide();
+        }
+        else
+        {
+            DockToRightEdge();
+        }
     }
 
     public void DockToRightEdge()
     {
         Rect workArea = SystemParameters.WorkArea;
-        Left = workArea.Right - Width - 14;
+        Left = workArea.Right - Width - 6;
         Top = workArea.Top + 110;
+        _dockSide = DockSide.Right;
     }
 
     public void SetTags(List<TagRule> tags)
     {
+        _currentTags = tags;
         CardsPanel.Children.Clear();
         if (tags.Count == 0)
         {
@@ -63,17 +125,18 @@ public partial class FloatingDropBar : Window
     {
         WpfColor accentColor = ParseColorOrDefault(tag.Color);
         var accentBrush = new SolidColorBrush(accentColor);
-        var normalBg = new SolidColorBrush(Colors.White);
-        var hoverBg = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#F8FAFC"));
-        var dragBg = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#EFF6FF"));
-        var normalBorder = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#E2E8F0"));
-        var hoverBorder = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#CBD5E1"));
+        var normalBg = (WpfBrush)FindResource("BgSurfaceBrush");
+        var hoverBg = (WpfBrush)FindResource("BgHoverBrush");
+        var dragBg = (WpfBrush)FindResource("AccentSoftBrush");
+        var normalBorder = (WpfBrush)FindResource("BorderSubtleBrush");
+        var hoverBorder = (WpfBrush)FindResource("BorderStrongBrush");
+        var mutedBrush = (WpfBrush)FindResource("TextMutedBrush");
 
         var hintText = new TextBlock
         {
             Text = "拖入归档 · 点击打开目录",
             FontSize = 11,
-            Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8")),
+            Foreground = mutedBrush,
             Margin = new Thickness(0, 3, 0, 0),
         };
 
@@ -125,7 +188,6 @@ public partial class FloatingDropBar : Window
             BorderBrush = normalBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
-            // 子标签向右缩进，清晰呈现“主标签 → 子标签”两级归属关系
             Margin = tag.IsSubTag ? new Thickness(14, 0, 0, 6) : new Thickness(0, 0, 0, 7),
             AllowDrop = true,
             Cursor = System.Windows.Input.Cursors.Hand,
@@ -146,11 +208,7 @@ public partial class FloatingDropBar : Window
         };
 
         // 阻止点击事件冒泡到外层 Container 的 DragMove()，确保单击标签可稳定打开目录
-        card.MouseLeftButtonDown += (_, e) =>
-        {
-            e.Handled = true;
-        };
-
+        card.MouseLeftButtonDown += (_, e) => e.Handled = true;
         card.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
@@ -159,6 +217,7 @@ public partial class FloatingDropBar : Window
 
         card.DragEnter += (_, e) =>
         {
+            if (_isAutoHidden) SlideOutFromEdge();
             if (e.Data.GetDataPresent(WpfDataFormats.FileDrop))
             {
                 e.Effects = WpfDragDropEffects.Move;
@@ -181,7 +240,7 @@ public partial class FloatingDropBar : Window
             card.BorderBrush = normalBorder;
             card.BorderThickness = new Thickness(1);
             hintText.Text = "拖入归档 · 点击打开目录";
-            hintText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8"));
+            hintText.Foreground = mutedBrush;
         };
 
         card.Drop += (_, e) =>
@@ -190,7 +249,7 @@ public partial class FloatingDropBar : Window
             card.BorderBrush = normalBorder;
             card.BorderThickness = new Thickness(1);
             hintText.Text = "拖入归档 · 点击打开目录";
-            hintText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8"));
+            hintText.Foreground = mutedBrush;
 
             if (e.Data.GetDataPresent(WpfDataFormats.FileDrop) &&
                 e.Data.GetData(WpfDataFormats.FileDrop) is string[] files &&
@@ -203,6 +262,100 @@ public partial class FloatingDropBar : Window
 
         return card;
     }
+
+    #region 贴边自动隐藏与位置记忆
+
+    private void DetectDockSide()
+    {
+        Rect workArea = SystemParameters.WorkArea;
+        if (Left <= workArea.Left + EdgeSnapThreshold)
+        {
+            _dockSide = DockSide.Left;
+        }
+        else if (Left + Width >= workArea.Right - EdgeSnapThreshold)
+        {
+            _dockSide = DockSide.Right;
+        }
+        else
+        {
+            _dockSide = DockSide.None;
+        }
+    }
+
+    private void TryAutoHideToEdge()
+    {
+        if (!_autoHideEnabled || _isAutoHidden || IsMouseOver) return;
+        DetectDockSide();
+        if (_dockSide == DockSide.None) return;
+
+        Rect workArea = SystemParameters.WorkArea;
+        if (_dockSide == DockSide.Right)
+        {
+            Left = workArea.Right - PeekVisibleWidth;
+        }
+        else if (_dockSide == DockSide.Left)
+        {
+            Left = workArea.Left - Width + PeekVisibleWidth;
+        }
+
+        _isAutoHidden = true;
+        OuterFrame.BorderBrush = (WpfBrush)FindResource("AccentBrush");
+        OuterFrame.BorderThickness = new Thickness(2);
+    }
+
+    public void SlideOutFromEdge()
+    {
+        _autoHideTimer.Stop();
+        if (!_isAutoHidden) return;
+
+        Rect workArea = SystemParameters.WorkArea;
+        if (_dockSide == DockSide.Right)
+        {
+            Left = workArea.Right - Width - 6;
+        }
+        else if (_dockSide == DockSide.Left)
+        {
+            Left = workArea.Left + 6;
+        }
+
+        _isAutoHidden = false;
+        OuterFrame.BorderBrush = (WpfBrush)FindResource("BorderStrongBrush");
+        OuterFrame.BorderThickness = new Thickness(1);
+    }
+
+    private void Window_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        _autoHideTimer.Stop();
+        if (_isAutoHidden)
+        {
+            SlideOutFromEdge();
+        }
+    }
+
+    private void Window_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_autoHideEnabled && !_isAutoHidden)
+        {
+            DetectDockSide();
+            if (_dockSide != DockSide.None)
+            {
+                _autoHideTimer.Stop();
+                _autoHideTimer.Start();
+            }
+        }
+    }
+
+    private void Window_PreviewDragEnter(object sender, System.Windows.DragEventArgs e)
+    {
+        // 拖着桌面文件靠近屏幕边缘露出条时，自动滑出浮窗方便直接投放
+        _autoHideTimer.Stop();
+        if (_isAutoHidden)
+        {
+            SlideOutFromEdge();
+        }
+    }
+
+    #endregion
 
     private static WpfColor ParseColorOrDefault(string hex)
     {
@@ -220,16 +373,28 @@ public partial class FloatingDropBar : Window
     {
         if (e.ButtonState == MouseButtonState.Pressed)
         {
+            if (_isAutoHidden) SlideOutFromEdge();
             DragMove();
+            DetectDockSide();
+            LayoutStateChanged?.Invoke(Left, Top, _collapsed);
         }
     }
 
     private void CollapseBtn_Click(object sender, RoutedEventArgs e)
     {
-        _collapsed = !_collapsed;
+        ApplyCollapsedState(!_collapsed, notify: true);
+    }
+
+    private void ApplyCollapsedState(bool collapsed, bool notify)
+    {
+        _collapsed = collapsed;
         CardsScroll.Visibility = _collapsed ? Visibility.Collapsed : Visibility.Visible;
         StatusText.Visibility = _collapsed ? Visibility.Collapsed : Visibility.Visible;
         CollapseBtn.Content = _collapsed ? "+" : "−";
+        if (notify)
+        {
+            LayoutStateChanged?.Invoke(Left, Top, _collapsed);
+        }
     }
 
     private void OpenMainBtn_Click(object sender, RoutedEventArgs e)

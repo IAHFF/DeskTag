@@ -241,4 +241,32 @@ public sealed class CoreEngineTests : IDisposable
         Assert.Single(kwRes);
         Assert.Equal("#财务", kwRes[0].TagDisplayPath);
     }
+
+    [Fact]
+    public async Task MoveItemsAsync_ReportsProgressAndMovesAllItems()
+    {
+        string targetDir = Path.Combine(_archive, "AsyncBatch");
+        TagRule tag = _store.AddTag("批量异步", targetDir);
+
+        string f1 = Path.Combine(_desktop, "a.txt");
+        string f2 = Path.Combine(_desktop, "b.txt");
+        File.WriteAllText(f1, "1");
+        File.WriteAllText(f2, "2");
+
+        var reports = new List<MoveProgressInfo>();
+        var progress = new SynchronousProgress<MoveProgressInfo>(info => reports.Add(info));
+
+        BatchMoveSummary summary = await _mover.MoveItemsAsync(new[] { f1, f2 }, tag, progress);
+        Assert.Equal(2, summary.Succeeded.Count);
+        Assert.Equal(2, reports.Count);
+        Assert.Equal(1, reports[0].CurrentIndex);
+        Assert.Equal(2, reports[1].CurrentIndex);
+        Assert.True(File.Exists(Path.Combine(targetDir, "a.txt")));
+        Assert.True(File.Exists(Path.Combine(targetDir, "b.txt")));
+    }
+
+    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
 }
