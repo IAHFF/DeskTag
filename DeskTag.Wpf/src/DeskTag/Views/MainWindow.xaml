@@ -5,8 +5,8 @@
         Icon="pack://application:,,,/Assets/desktag.ico"
         Width="1120"
         Height="700"
-        MinWidth="920"
-        MinHeight="580"
+        MinWidth="820"
+        MinHeight="540"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgCanvasBrush}"
         FontFamily="Microsoft YaHei UI, Segoe UI"
@@ -19,8 +19,10 @@
 
         <Grid Grid.Row="0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="278"/>
-                <ColumnDefinition Width="*"/>
+                <!-- 左右两栏采用比例星号宽度，窗口缩放时整体等比例协同缩放 -->
+                <ColumnDefinition Width="0.24*" MinWidth="215" MaxWidth="360"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="0.76*" MinWidth="560"/>
             </Grid.ColumnDefinitions>
 
             <!-- 左侧：标签管理与拖拽归档侧边栏 -->
@@ -69,8 +71,17 @@
                 </Grid>
             </Border>
 
+            <!-- 可拖动分隔条：支持用户随时微调左右栏比例 -->
+            <GridSplitter Grid.Column="1"
+                          Width="4"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          Background="Transparent"
+                          Cursor="SizeWE"
+                          ShowsPreview="True"/>
+
             <!-- 右侧：主工作区（顶部可关闭提示横幅 + TabControl） -->
-            <Grid Grid.Column="1" Margin="18,14,18,12">
+            <Grid Grid.Column="2" Margin="16,14,18,12">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -133,11 +144,11 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <!-- 顶栏来源切换 + 搜索 + 快捷操作 -->
+                        <!-- 顶栏来源切换 + 搜索 + 快捷操作（比例自适应） -->
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="155"/>
-                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="0.24*" MinWidth="125" MaxWidth="190"/>
+                                <ColumnDefinition Width="0.76*" MinWidth="120"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
@@ -190,10 +201,11 @@
                                         <ContextMenu x:Name="DesktopItemContextMenu"/>
                                     </DataGrid.ContextMenu>
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="名称" Binding="{Binding DisplayName}" Width="*"/>
-                                        <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="120"/>
-                                        <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="100"/>
-                                        <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="140"/>
+                                        <!-- 全列采用星号比例宽度 + 合理最小宽度，实现窗口拉大/缩小时各栏整体按比例缩放 -->
+                                        <DataGridTextColumn Header="名称" Binding="{Binding DisplayName}" Width="4.2*" MinWidth="150" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="1.4*" MinWidth="78" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="1.0*" MinWidth="64" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="1.6*" MinWidth="112" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
                                     </DataGrid.Columns>
                                 </DataGrid>
 
@@ -210,6 +222,7 @@
                         <TextBlock Grid.Row="3"
                                    Text="提示：默认允许任意文件和文件夹自由放入桌面。选中上方条目后，可拖到左侧标签、直接点击左侧标签、右键选标签或按 Ctrl+T 立即移动归档。"
                                    FontSize="12"
+                                   TextWrapping="Wrap"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    Margin="0,8,0,0"/>
                     </Grid>
@@ -254,12 +267,12 @@
                             </Grid>
                         </Border>
 
-                        <!-- 检索筛选顶栏 -->
+                        <!-- 检索筛选顶栏（比例自适应） -->
                         <Grid Grid.Row="1" Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="220"/>
-                                <ColumnDefinition Width="140"/>
-                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="0.28*" MinWidth="140" MaxWidth="250"/>
+                                <ColumnDefinition Width="0.18*" MinWidth="95" MaxWidth="155"/>
+                                <ColumnDefinition Width="0.54*" MinWidth="120"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
@@ -296,13 +309,13 @@
                                           Style="{StaticResource FluentDataGrid}"
                                           MouseDoubleClick="GlobalSearchGrid_MouseDoubleClick">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="210"/>
-                                        <DataGridTextColumn Header="所属标签" Binding="{Binding TagDisplayPath}" Width="145"/>
-                                        <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="85"/>
-                                        <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="80"/>
-                                        <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="130"/>
-                                        <DataGridTextColumn Header="所在目录" Binding="{Binding ParentDir}" Width="*"/>
-                                        <DataGridTemplateColumn Header="操作" Width="130">
+                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="2.4*" MinWidth="130" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="所属标签" Binding="{Binding TagDisplayPath}" Width="1.5*" MinWidth="95" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="0.9*" MinWidth="65" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="0.8*" MinWidth="60" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="1.4*" MinWidth="105" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="所在目录" Binding="{Binding ParentDir}" Width="2.6*" MinWidth="120" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTemplateColumn Header="操作" Width="122" MinWidth="118">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -376,12 +389,12 @@
                             <Grid>
                                 <DataGrid x:Name="HistoryGrid" Style="{StaticResource FluentDataGrid}">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="时间" Binding="{Binding CreatedAt}" Width="140"/>
-                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="180"/>
-                                        <DataGridTextColumn Header="标签" Binding="{Binding TagName, StringFormat=#{0}}" Width="125"/>
-                                        <DataGridTextColumn Header="目标路径" Binding="{Binding DestPath}" Width="*"/>
-                                        <DataGridTextColumn Header="状态" Binding="{Binding StatusDisplay}" Width="75"/>
-                                        <DataGridTemplateColumn Header="操作" Width="135">
+                                        <DataGridTextColumn Header="时间" Binding="{Binding CreatedAt}" Width="1.5*" MinWidth="110" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="2.0*" MinWidth="120" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="标签" Binding="{Binding TagName, StringFormat=#{0}}" Width="1.3*" MinWidth="85" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="目标路径" Binding="{Binding DestPath}" Width="3.0*" MinWidth="140" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="状态" Binding="{Binding StatusDisplay}" Width="0.8*" MinWidth="60" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTemplateColumn Header="操作" Width="126" MinWidth="120">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -448,11 +461,11 @@
                             <Grid>
                                 <DataGrid x:Name="PendingGrid" Style="{StaticResource FluentDataGrid}">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="190"/>
-                                        <DataGridTextColumn Header="目标标签" Binding="{Binding TagName, StringFormat=#{0}}" Width="120"/>
-                                        <DataGridTextColumn Header="重试状态" Binding="{Binding RetryDisplay}" Width="105"/>
-                                        <DataGridTextColumn Header="原因与解决建议" Binding="{Binding LastError}" Width="*"/>
-                                        <DataGridTemplateColumn Header="操作" Width="178">
+                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="2.0*" MinWidth="120" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="目标标签" Binding="{Binding TagName, StringFormat=#{0}}" Width="1.2*" MinWidth="85" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="重试状态" Binding="{Binding RetryDisplay}" Width="1.1*" MinWidth="85" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTextColumn Header="原因与解决建议" Binding="{Binding LastError}" Width="3.2*" MinWidth="150" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTemplateColumn Header="操作" Width="168" MinWidth="162">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

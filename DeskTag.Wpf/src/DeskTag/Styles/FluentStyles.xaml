@@ -292,6 +292,13 @@
         </Setter>
     </Style>
 
+    <!-- 表格单元格省略号文本样式：列宽缩小时优雅显示 ...，避免硬切半个字符 -->
+    <Style x:Key="EllipsisTextColumnStyle" TargetType="TextBlock">
+        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
+    </Style>
+
     <!-- 现代 DataGrid（深浅主题自适应，配合外层 SurfaceCard 呈现圆角卡片表格） -->
     <Style x:Key="FluentDataGrid" TargetType="DataGrid">
         <Setter Property="Background" Value="Transparent"/>
