@@ -27,6 +27,7 @@
         <TextBox x:Name="SearchBox"
                  Grid.Row="1"
                  Style="{StaticResource FluentTextBox}"
+                 Tag="输入标签名快速筛选，按 Enter 立即归档..."
                  Margin="0,0,0,10"
                  TextChanged="SearchBox_TextChanged"
                  KeyDown="SearchBox_KeyDown"/>

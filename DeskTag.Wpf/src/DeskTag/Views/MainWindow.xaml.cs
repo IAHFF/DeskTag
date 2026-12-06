@@ -121,6 +121,7 @@ public partial class MainWindow : Window
         RebuildInboxSourcesAndWatchers();
         InitTrayIcon();
         LoadSettingsUi();
+        RestoreMainWindowBounds(initState);
         RefreshAll();
 
         StatusBarText.Text = $"正在监测桌面：{_desktopDir}";
@@ -1043,6 +1044,92 @@ public partial class MainWindow : Window
         }
     }
 
+    private void GlobalSearchGrid_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        GlobalSearchContextMenu.Items.Clear();
+        List<GlobalSearchItem> selected = GlobalSearchGrid.SelectedItems.OfType<GlobalSearchItem>().ToList();
+        if (selected.Count == 0)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        GlobalSearchItem first = selected[0];
+        var openItem = new MenuItem { Header = "打开文件 / 文件夹" };
+        openItem.Click += (_, _) => ShellIntegration.OpenInExplorer(first.FullPath);
+        GlobalSearchContextMenu.Items.Add(openItem);
+
+        var locateItem = new MenuItem { Header = "在资源管理器中定位" };
+        locateItem.Click += (_, _) => ShellIntegration.OpenInExplorer(first.FullPath, selectItem: true);
+        GlobalSearchContextMenu.Items.Add(locateItem);
+
+        var copyPathItem = new MenuItem { Header = "复制完整路径" };
+        copyPathItem.Click += (_, _) =>
+        {
+            try
+            {
+                string text = string.Join(Environment.NewLine, selected.Select(i => i.FullPath));
+                System.Windows.Clipboard.SetText(text);
+                StatusBarText.Text = selected.Count == 1 ? $"已复制路径：{first.FullPath}" : $"已复制 {selected.Count} 条完整路径";
+            }
+            catch { }
+        };
+        GlobalSearchContextMenu.Items.Add(copyPathItem);
+
+        GlobalSearchContextMenu.Items.Add(new Separator());
+
+        // 重新归档到其他标签
+        var retagMenu = new MenuItem { Header = "重新归档到其他标签..." };
+        List<TagRule> tags = _store.ListTags();
+        List<string> paths = selected.Select(i => i.FullPath).ToList();
+        foreach (TagRule tag in tags)
+        {
+            string prefix = tag.IsSubTag ? "    ↳ " : string.Empty;
+            var mi = new MenuItem { Header = $"{prefix}{tag.EffectiveDisplayPath}  →  {tag.TargetDir}" };
+            mi.Click += (_, _) => ExecuteMove(paths, tag);
+            retagMenu.Items.Add(mi);
+        }
+        GlobalSearchContextMenu.Items.Add(retagMenu);
+
+        GlobalSearchContextMenu.Items.Add(new Separator());
+
+        var recycleItem = new MenuItem { Header = selected.Count == 1 ? "移入回收站" : $"将选中的 {selected.Count} 项移入回收站" };
+        recycleItem.Click += (_, _) => RecycleSelectedGlobalItems(selected);
+        GlobalSearchContextMenu.Items.Add(recycleItem);
+    }
+
+    private void RecycleSelectedGlobalItems(List<GlobalSearchItem> items)
+    {
+        string tip = items.Count == 1
+            ? $"确定要将“{items[0].Name}”移入 Windows 回收站吗？"
+            : $"确定要将选中的 {items.Count} 个项目移入 Windows 回收站吗？";
+
+        if (WpfMessageBox.Show(this, tip, "确认移入回收站", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        int okCnt = 0;
+        var errors = new List<string>();
+        foreach (GlobalSearchItem item in items)
+        {
+            var (ok, msg) = ShellIntegration.MoveToRecycleBin(item.FullPath);
+            if (ok) okCnt++;
+            else errors.Add(msg);
+        }
+
+        RefreshGlobalSearch();
+        RefreshTagStatsAsync();
+        StatusBarText.Text = errors.Count == 0
+            ? $"已将 {okCnt} 项安全移入回收站"
+            : $"已移入回收站 {okCnt} 项，失败 {errors.Count} 项";
+
+        if (errors.Count > 0)
+        {
+            ShowAlertBanner("部分项目未能移入回收站", string.Join("\n", errors.Take(3)), isError: true, showPendingAction: false);
+        }
+    }
+
     private void GlobalOpenItem_Click(object sender, RoutedEventArgs e)
     {
         if (sender is WpfButton btn && btn.Tag is string fullPath)
@@ -1649,6 +1736,42 @@ public partial class MainWindow : Window
         Activate();
     }
 
+    private void RestoreMainWindowBounds(AppDataState state)
+    {
+        Rect workArea = SystemParameters.WorkArea;
+        if (state.MainWindowWidth is > 700 and double w && state.MainWindowHeight is > 450 and double h)
+        {
+            Width = Math.Min(w, workArea.Width);
+            Height = Math.Min(h, workArea.Height);
+        }
+        if (state.MainWindowLeft.HasValue && state.MainWindowTop.HasValue)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = Math.Clamp(state.MainWindowLeft.Value, workArea.Left, Math.Max(workArea.Left, workArea.Right - Width));
+            Top = Math.Clamp(state.MainWindowTop.Value, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - 80));
+        }
+        if (state.MainWindowMaximized)
+        {
+            WindowState = WindowState.Maximized;
+        }
+    }
+
+    private void SaveMainWindowBounds()
+    {
+        bool maximized = WindowState == WindowState.Maximized;
+        Rect bounds = maximized ? RestoreBounds : new Rect(Left, Top, Width, Height);
+        if (bounds.Width < 700 || bounds.Height < 450) return;
+
+        _store.Update(s =>
+        {
+            s.MainWindowWidth = bounds.Width;
+            s.MainWindowHeight = bounds.Height;
+            s.MainWindowLeft = bounds.Left;
+            s.MainWindowTop = bounds.Top;
+            s.MainWindowMaximized = maximized;
+        });
+    }
+
     private void DisposeWatchers()
     {
         foreach (FileSystemWatcher w in _watchers)
@@ -1660,6 +1783,7 @@ public partial class MainWindow : Window
 
     private void QuitApp()
     {
+        SaveMainWindowBounds();
         _reallyQuit = true;
         _hotkeyService.Dispose();
         DisposeWatchers();
@@ -1677,6 +1801,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        SaveMainWindowBounds();
         if (!_reallyQuit && _store.Load().MinimizeToTrayOnClose)
         {
             e.Cancel = true;

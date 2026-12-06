@@ -1,4 +1,6 @@
 using System.Text.Json.Serialization;
+using System.Windows.Media;
+using DeskTag.Services;
 
 namespace DeskTag.Models;
 
@@ -161,6 +163,12 @@ public sealed class AppDataState
     public bool DropBarCollapsed { get; set; }
     public double? DropBarLeft { get; set; }
     public double? DropBarTop { get; set; }
+    /// <summary>记忆主窗口上次关闭时的尺寸、位置与最大化状态。</summary>
+    public double? MainWindowWidth { get; set; }
+    public double? MainWindowHeight { get; set; }
+    public double? MainWindowLeft { get; set; }
+    public double? MainWindowTop { get; set; }
+    public bool MainWindowMaximized { get; set; }
     /// <summary>是否启用全局快捷键随处呼出极简检索。</summary>
     public bool GlobalHotkeyEnabled { get; set; } = true;
     /// <summary>全局快捷键修饰键（Win32 MOD_ALT=1, MOD_CONTROL=2, MOD_SHIFT=4）。</summary>
@@ -196,6 +204,8 @@ public sealed class DesktopItem
     public string Extension { get; set; } = string.Empty;
 
     public string DisplayName => (IsDir ? "📁 " : "📄 ") + Name;
+    [JsonIgnore]
+    public ImageSource? FileIcon => ShellIconService.GetIcon(FullPath, IsDir);
     public string CategoryDisplay => Category.ToDisplayName();
     public string SizeDisplay => FormatSize(SizeBytes, IsDir);
     public string ModifiedDisplay => ModifiedTime.ToString("yyyy-MM-dd HH:mm");
@@ -230,6 +240,8 @@ public sealed class GlobalSearchItem
     public string TagColor { get; set; } = "#2563EB";
 
     public string DisplayName => (IsDir ? "📁 " : "📄 ") + Name;
+    [JsonIgnore]
+    public ImageSource? FileIcon => ShellIconService.GetIcon(FullPath, IsDir);
     public string CategoryDisplay => Category.ToDisplayName();
     public string SizeDisplay => DesktopItem.FormatSize(SizeBytes, IsDir);
     public string ModifiedDisplay => ModifiedTime.ToString("yyyy-MM-dd HH:mm");

@@ -1,0 +1,44 @@
+name: Build and Release DeskTag
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run unit tests
+        shell: pwsh
+        run: dotnet test ./DeskTag.Wpf/tests/DeskTag.Tests/DeskTag.Tests.csproj -v minimal
+
+      - name: Publish DeskTag.exe and DeskTagSetup.exe
+        shell: pwsh
+        run: |
+          dotnet publish ./DeskTag.Wpf/src/DeskTag/DeskTag.csproj -c Release -r win-x64 --self-contained false -o ./DeskTag.Wpf/release
+          dotnet publish ./DeskTag.Wpf/src/DeskTag.Installer/DeskTag.Installer.csproj -c Release -r win-x64 --self-contained false -o ./DeskTag.Wpf/release-installer
+          Copy-Item ./DeskTag.Wpf/release-installer/DeskTagSetup.exe ./DeskTag.Wpf/release/DeskTagSetup.exe -Force
+          Get-ChildItem ./DeskTag.Wpf/release
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            DeskTag.Wpf/release/DeskTagSetup.exe
+            DeskTag.Wpf/release/DeskTag.exe

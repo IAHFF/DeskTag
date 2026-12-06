@@ -187,6 +187,51 @@ public static class ShellIntegration
         }
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ShFileOpStruct
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string? pTo;
+        public ushort fFlags;
+        public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string? lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperation(ref ShFileOpStruct fileOp);
+
+    /// <summary>将文件或文件夹安全移入 Windows 回收站（可随时从回收站恢复）。</summary>
+    public static (bool Ok, string Message) MoveToRecycleBin(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
+        {
+            return (false, "目标文件或文件夹已不存在");
+        }
+
+        const uint FoDelete = 0x0003;
+        const ushort FofAllowUndo = 0x0040;
+        const ushort FofNoConfirmation = 0x0010;
+        const ushort FofSilent = 0x0004;
+
+        var op = new ShFileOpStruct
+        {
+            wFunc = FoDelete,
+            // SHFileOperation 要求路径列表以双空字符结尾
+            pFrom = Path.GetFullPath(path) + "\0\0",
+            fFlags = FofAllowUndo | FofNoConfirmation | FofSilent,
+        };
+
+        int code = SHFileOperation(ref op);
+        if (code == 0 && !op.fAnyOperationsAborted)
+        {
+            return (true, $"已将“{Path.GetFileName(path)}”移入回收站");
+        }
+        return (false, $"移入回收站失败（错误码 {code}），文件可能正被占用");
+    }
+
     public static bool IsStartupEnabled()
     {
         try

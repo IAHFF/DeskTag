@@ -1,7 +1,7 @@
 <Window x:Class="DeskTag.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="DeskTag v3.0 - Windows 桌面标签分类与归档"
+        Title="DeskTag v3.1 - Windows 桌面标签分类与归档"
         Icon="pack://application:,,,/Assets/desktag.ico"
         Width="1120"
         Height="700"
@@ -163,6 +163,7 @@
                             <TextBox x:Name="SearchBox"
                                      Grid.Column="1"
                                      Style="{StaticResource FluentTextBox}"
+                                     Tag="搜索当前收件箱文件或文件夹..."
                                      Margin="0,0,8,0"
                                      ToolTip="输入关键词筛选当前收件箱文件或文件夹"
                                      TextChanged="SearchBox_TextChanged"/>
@@ -201,8 +202,21 @@
                                         <ContextMenu x:Name="DesktopItemContextMenu"/>
                                     </DataGrid.ContextMenu>
                                     <DataGrid.Columns>
-                                        <!-- 全列采用星号比例宽度 + 合理最小宽度，实现窗口拉大/缩小时各栏整体按比例缩放 -->
-                                        <DataGridTextColumn Header="名称" Binding="{Binding DisplayName}" Width="4.2*" MinWidth="150" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <!-- 全列采用星号比例宽度 + 真实 Windows 系统彩色图标，实现整体按比例缩放 -->
+                                        <DataGridTemplateColumn Header="名称" Width="4.2*" MinWidth="150" SortMemberPath="Name">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Grid VerticalAlignment="Center">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Image Source="{Binding FileIcon}" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Name}" Style="{StaticResource EllipsisTextColumnStyle}"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                         <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="1.4*" MinWidth="78" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
                                         <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="1.0*" MinWidth="64" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
                                         <DataGridTextColumn Header="修改时间" Binding="{Binding ModifiedDisplay}" Width="1.6*" MinWidth="112" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
@@ -292,6 +306,7 @@
                             <TextBox x:Name="GlobalSearchBox"
                                      Grid.Column="2"
                                      Style="{StaticResource FluentTextBox}"
+                                     Tag="输入文件名、路径或 #标签名跨盘搜索..."
                                      Margin="0,0,8,0"
                                      ToolTip="输入文件名、标签名或路径关键词进行跨盘符全局检索"
                                      TextChanged="GlobalSearchBox_TextChanged"/>
@@ -307,9 +322,26 @@
                             <Grid>
                                 <DataGrid x:Name="GlobalSearchGrid"
                                           Style="{StaticResource FluentDataGrid}"
-                                          MouseDoubleClick="GlobalSearchGrid_MouseDoubleClick">
+                                          MouseDoubleClick="GlobalSearchGrid_MouseDoubleClick"
+                                          ContextMenuOpening="GlobalSearchGrid_ContextMenuOpening">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu x:Name="GlobalSearchContextMenu"/>
+                                    </DataGrid.ContextMenu>
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="文件/文件夹" Binding="{Binding DisplayName}" Width="2.4*" MinWidth="130" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
+                                        <DataGridTemplateColumn Header="文件/文件夹" Width="2.4*" MinWidth="130" SortMemberPath="Name">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Grid VerticalAlignment="Center">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Image Source="{Binding FileIcon}" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Name}" Style="{StaticResource EllipsisTextColumnStyle}"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                         <DataGridTextColumn Header="所属标签" Binding="{Binding TagDisplayPath}" Width="1.5*" MinWidth="95" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
                                         <DataGridTextColumn Header="分类" Binding="{Binding CategoryDisplay}" Width="0.9*" MinWidth="65" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
                                         <DataGridTextColumn Header="大小" Binding="{Binding SizeDisplay}" Width="0.8*" MinWidth="60" ElementStyle="{StaticResource EllipsisTextColumnStyle}"/>
@@ -759,7 +791,7 @@
                                                FontSize="14"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="当前版本：v3.0.0。已默认关联官方仓库 IAHFF/DeskTag，点击即可检测最新 Release 并下载升级。"
+                                    <TextBlock Text="当前版本：v3.1.0。已默认关联官方仓库 IAHFF/DeskTag，点击即可检测最新 Release 并下载升级。"
                                                FontSize="12"
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                TextWrapping="Wrap"

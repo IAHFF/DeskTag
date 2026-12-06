@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DeskTag</AssemblyName>
     <RootNamespace>DeskTag</RootNamespace>
-    <Version>3.0.0</Version>
+    <Version>3.1.0</Version>
     <Product>DeskTag</Product>
     <Description>Windows 桌面标签分类与自动归档工具</Description>
     <ApplicationIcon>Assets\desktag.ico</ApplicationIcon>
