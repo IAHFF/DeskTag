@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DeskTagSetup</AssemblyName>
     <RootNamespace>DeskTag.Installer</RootNamespace>
-    <Version>3.2.0</Version>
+    <Version>3.3.0</Version>
     <Product>DeskTag 安装程序</Product>
     <ApplicationIcon>Assets\desktag-setup.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>

@@ -47,7 +47,7 @@
                 <TextBox x:Name="QueryBox"
                          Grid.Column="1"
                          Style="{StaticResource FluentTextBox}"
-                         Tag="输入文件名、路径或 #标签名，回车直接打开..."
+                         Tag="支持多词与拼音首字母（如 gz fp / 备注关键词），回车打开..."
                          FontSize="15"
                          Height="38"
                          TextChanged="QueryBox_TextChanged"/>
@@ -89,7 +89,7 @@
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{Binding ParentDir}"
+                                <TextBlock Text="{Binding SubtitleDisplay}"
                                            FontSize="11"
                                            Foreground="{DynamicResource TextMutedBrush}"
                                            TextTrimming="CharacterEllipsis"

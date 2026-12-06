@@ -3,17 +3,19 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="DeskTag - 选择标签并归档"
         Icon="pack://application:,,,/Assets/desktag.ico"
-        Width="440"
-        Height="420"
+        Width="460"
+        Height="450"
         Topmost="True"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgCanvasBrush}"
-        FontFamily="Microsoft YaHei UI, Segoe UI">
+        FontFamily="Microsoft YaHei UI, Segoe UI"
+        PreviewKeyDown="Window_PreviewKeyDown">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
@@ -27,7 +29,7 @@
         <TextBox x:Name="SearchBox"
                  Grid.Row="1"
                  Style="{StaticResource FluentTextBox}"
-                 Tag="输入标签名快速筛选，按 Enter 立即归档..."
+                 Tag="输入标签名/拼音首字母筛选，或按 Alt+1~9 秒归档..."
                  Margin="0,0,0,10"
                  TextChanged="SearchBox_TextChanged"
                  KeyDown="SearchBox_KeyDown"/>
@@ -41,37 +43,89 @@
             <ListBox x:Name="TagListBox"
                      BorderThickness="0"
                      Background="Transparent"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      MouseDoubleClick="TagListBox_MouseDoubleClick"
                      KeyDown="TagListBox_KeyDown">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <Border Padding="8,7" CornerRadius="6">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="10" Height="10" Margin="0,0,8,0" VerticalAlignment="Center">
-                                        <Ellipse.Fill>
-                                            <SolidColorBrush Color="{Binding Color}"/>
-                                        </Ellipse.Fill>
-                                    </Ellipse>
-                                    <TextBlock Text="{Binding EffectiveDisplayPath}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- 数字快捷键角标 [1]~[9] -->
+                                <Border Background="{DynamicResource BgTrackBrush}"
+                                        CornerRadius="5"
+                                        Width="22"
+                                        Height="22"
+                                        Margin="0,0,10,0"
+                                        VerticalAlignment="Center"
+                                        Visibility="{Binding ShortcutBadgeVisibility}">
+                                    <TextBlock Text="{Binding ShortcutNumber}"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+
+                                <StackPanel Grid.Column="1">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="9" Height="9" Margin="0,0,7,0" VerticalAlignment="Center">
+                                            <Ellipse.Fill>
+                                                <SolidColorBrush Color="{Binding Tag.Color}"/>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
+                                        <TextBlock Text="{Binding Tag.EffectiveDisplayPath}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Tag.TargetDir, StringFormat=→ {0}}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="16,2,0,0"
+                                               TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
-                                <TextBlock Text="{Binding TargetDir, StringFormat=→ {0}}"
-                                           FontSize="11"
-                                           Foreground="{DynamicResource TextMutedBrush}"
-                                           Margin="18,2,0,0"
-                                           TextTrimming="CharacterEllipsis"/>
-                            </StackPanel>
+
+                                <!-- 规则智能推荐标签徽章 -->
+                                <Border Grid.Column="2"
+                                        Background="{DynamicResource AccentSoftBrush}"
+                                        CornerRadius="5"
+                                        Padding="6,2"
+                                        VerticalAlignment="Center"
+                                        Visibility="{Binding RecommendedVisibility}">
+                                    <TextBlock Text="★ 推荐"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentBrush}"/>
+                                </Border>
+                            </Grid>
                         </Border>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
         </Border>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button Content="取消" Style="{StaticResource FluentButton}" Margin="0,0,8,0" IsCancel="True" Click="Cancel_Click"/>
-            <Button Content="立即归档" Style="{StaticResource PrimaryButton}" Click="Apply_Click"/>
-        </StackPanel>
+        <!-- 异步搬运进度提示 -->
+        <TextBlock x:Name="ProgressText"
+                   Grid.Row="3"
+                   FontSize="12"
+                   Foreground="{DynamicResource AccentBrush}"
+                   Margin="2,8,2,0"
+                   Visibility="Collapsed"/>
+
+        <Grid Grid.Row="4" Margin="0,12,0,0">
+            <TextBlock Text="提示：空搜索时直接按 1~9 或随时按 Alt+1~9 快速归档"
+                       FontSize="11.5"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       VerticalAlignment="Center"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="CancelBtn" Content="取消" Style="{StaticResource FluentButton}" Margin="0,0,8,0" IsCancel="True" Click="Cancel_Click"/>
+                <Button x:Name="ApplyBtn" Content="立即归档" Style="{StaticResource PrimaryButton}" Click="Apply_Click"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

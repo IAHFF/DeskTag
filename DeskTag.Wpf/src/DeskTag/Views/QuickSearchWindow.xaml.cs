@@ -7,45 +7,74 @@ using DeskTag.Services;
 namespace DeskTag.Views;
 
 /// <summary>
-/// Alt+Q 全局极简快速检索框（类似 Spotlight）：在任意软件中随处找回跨盘归档文件。
+/// 全局极简快速检索框（类似 Spotlight）：
+/// 按热键零延迟秒弹并后台异步刷新索引，支持空格多关键词、中文拼音首字母与文件备注检索。
 /// </summary>
 public partial class QuickSearchWindow : Window
 {
     private readonly GlobalSearchService _searchService;
+    private readonly DataStore _store;
     private List<GlobalSearchItem> _cachedAll = new();
+    private CancellationTokenSource? _loadCts;
 
-    public QuickSearchWindow(GlobalSearchService searchService)
+    public QuickSearchWindow(GlobalSearchService searchService, DataStore store)
     {
         InitializeComponent();
         _searchService = searchService;
+        _store = store;
     }
 
     public void ShowAndFocus(string hotkeyDisplay = "Alt + Q")
     {
         HotkeyBadgeText.Text = hotkeyDisplay;
-        // 居中偏上定位，符合 Spotlight / PowerToys Run 肌肉记忆
         Rect workArea = SystemParameters.WorkArea;
         Left = workArea.Left + (workArea.Width - Width) / 2;
         Top = workArea.Top + Math.Max(60, workArea.Height * 0.16);
 
-        _cachedAll = _searchService.Search();
+        // 先立即弹窗并展示上次缓存结果（零延迟秒弹），同时后台异步更新最新磁盘索引
         QueryBox.Text = string.Empty;
-        ApplyFilter(string.Empty);
+        ApplyFilter(string.Empty, loading: true);
 
         Show();
         Activate();
         QueryBox.Focus();
+
+        RefreshIndexAsync();
     }
 
-    private void ApplyFilter(string raw)
+    private async void RefreshIndexAsync()
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
+        CancellationToken token = cts.Token;
+
+        bool deep = _store.Load().DeepSearchSubFolders;
+        try
+        {
+            List<GlobalSearchItem> fresh = await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                return _searchService.Search(includeSubFolders: deep);
+            }, token);
+
+            if (token.IsCancellationRequested) return;
+            _cachedAll = fresh;
+            ApplyFilter(QueryBox.Text, loading: false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void ApplyFilter(string raw, bool loading = false)
     {
         string kw = raw.Trim();
         List<GlobalSearchItem> filtered = string.IsNullOrEmpty(kw)
             ? _cachedAll.Take(30).ToList()
             : _cachedAll.Where(i =>
-                i.Name.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                i.TagDisplayPath.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                i.FullPath.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                PinyinHelper.MatchesMultiKeyword(kw, i.Name, i.TagDisplayPath, i.Note, i.FullPath))
             .Take(40)
             .ToList();
 
@@ -54,9 +83,19 @@ public partial class QuickSearchWindow : Window
         {
             ResultListBox.SelectedIndex = 0;
         }
-        SummaryText.Text = string.IsNullOrEmpty(kw)
-            ? $"最近归档共 {_cachedAll.Count} 项（输入文件名或 #标签名筛选）"
-            : $"匹配到 {filtered.Count} 项";
+
+        if (loading)
+        {
+            SummaryText.Text = _cachedAll.Count > 0
+                ? $"已缓存 {_cachedAll.Count} 项，正在后台刷新最新索引..."
+                : "正在后台加载跨盘标签索引...";
+        }
+        else
+        {
+            SummaryText.Text = string.IsNullOrEmpty(kw)
+                ? $"共索引 {_cachedAll.Count} 项（支持空格多词、拼音首字母与备注检索）"
+                : $"匹配到 {filtered.Count} 项";
+        }
     }
 
     private void QueryBox_TextChanged(object sender, TextChangedEventArgs e)

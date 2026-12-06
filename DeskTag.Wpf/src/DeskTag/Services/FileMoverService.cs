@@ -169,6 +169,8 @@ public sealed class FileMoverService
         }
 
         string tagLabel = tag.EffectiveDisplayPath.TrimStart('#');
+        // 同步迁移该文件/文件夹绑定的一句话备注，确保归档后备注不丢失
+        _store.MigrateFileNotePath(src, dest);
         var record = new MoveRecord
         {
             TagId = tag.Id,
@@ -274,6 +276,7 @@ public sealed class FileMoverService
             return (false, $"撤销失败（文件可能正被占用）：{ex.Message}");
         }
 
+        _store.MigrateFileNotePath(record.DestPath, restoreTarget);
         _store.Update(state =>
         {
             MoveRecord? target = state.History.FirstOrDefault(r => r.Id == recordId);

@@ -5,12 +5,19 @@ using DeskTag.Models;
 namespace DeskTag.Services;
 
 /// <summary>
-/// 全局标签检索服务：跨盘符实时检索所有标签（含主标签聚合其下子标签及按年-月归档子目录）绑定的真实目录与归档历史，
-/// 让用户即使将文件移动到各盘符深处，也能按标签和关键词秒级找回或打开所在目录。
+/// 全局标签检索服务：跨盘符实时检索所有标签（含主标签聚合其下子标签、年月子目录及可选深度子目录）绑定的真实文件与归档历史，
+/// 支持空格多关键词、中文拼音首字母与文件备注联合检索。
 /// </summary>
 public sealed class GlobalSearchService
 {
     private static readonly Regex YearMonthDirRegex = new(@"^\d{4}-\d{2}$", RegexOptions.Compiled);
+
+    // 深度扫描子文件夹时自动跳过的常见构建/版本控制噪声目录，防止扫描变慢
+    private static readonly HashSet<string> DeepScanIgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", ".svn", ".hg", "node_modules", ".venv", "venv", "__pycache__", "bin", "obj", ".vs",
+    };
+
     private readonly DataStore _store;
 
     public GlobalSearchService(DataStore store)
@@ -19,15 +26,19 @@ public sealed class GlobalSearchService
     }
 
     /// <summary>
-    /// 按标签、关键词和文件类型执行全局检索。
+    /// 按标签、关键词（支持空格多词与拼音首字母）、文件类型执行全局检索。
     /// </summary>
-    /// <param name="tagId">为 null 或空时检索全部标签；为主标签 ID 时自动包含该主标签及所有子标签；为子标签 ID 时精准检索该子标签。</param>
-    /// <param name="keyword">关键词（匹配文件名、完整路径或标签名）。</param>
+    /// <param name="tagId">为 null 或空时检索全部标签；为主标签 ID 时自动聚合其下子标签；为子标签 ID 时精准检索。</param>
+    /// <param name="keyword">关键词（支持空格多词与拼音首字母，匹配文件名、备注、路径与标签名）。</param>
     /// <param name="category">文件类型筛选。</param>
+    /// <param name="includeSubFolders">是否深入扫描归档文件夹内部的子文件（默认限制最大 3 层防卡顿）。</param>
+    /// <param name="maxDepth">深度扫描最大层数。</param>
     public List<GlobalSearchItem> Search(
         string? tagId = null,
         string keyword = "",
-        FileCategory category = FileCategory.All)
+        FileCategory category = FileCategory.All,
+        bool includeSubFolders = false,
+        int maxDepth = 3)
     {
         List<TagRule> allTags = _store.ListTags();
         List<TagRule> targetTags = ResolveTargetTags(allTags, tagId);
@@ -36,7 +47,8 @@ public sealed class GlobalSearchService
             return new List<GlobalSearchItem>();
         }
 
-        // 记录所有标签绑定的目标目录，用于避免子标签目录本身被父标签当成普通文件夹重复列出
+        Dictionary<string, string> notesMap = _store.GetAllFileNotesSnapshot();
+
         var allTagDirs = new HashSet<string>(
             allTags.Select(t => NormalizePath(t.TargetDir)),
             StringComparer.OrdinalIgnoreCase);
@@ -58,57 +70,15 @@ public sealed class GlobalSearchService
                 continue;
             }
 
-            try
-            {
-                var dirInfo = new DirectoryInfo(tag.TargetDir);
-                foreach (FileSystemInfo entry in dirInfo.EnumerateFileSystemInfos())
-                {
-                    if (DesktopClassifier.ShouldIgnoreEntry(entry.Name, entry.FullName))
-                    {
-                        continue;
-                    }
-
-                    string normPath = NormalizePath(entry.FullName);
-                    // 如果该子目录本身是另一个子标签的根目录，则不作为父标签的普通内容重复展示
-                    if (entry is DirectoryInfo subDirInfo && !tag.IsSubTag && allTagDirs.Contains(normPath))
-                    {
-                        continue;
-                    }
-
-                    // 若为按“yyyy-MM”自动创建的年月归档子目录，自动展开扫描其内部文件
-                    if (entry is DirectoryInfo ymDir && YearMonthDirRegex.IsMatch(ymDir.Name))
-                    {
-                        try
-                        {
-                            foreach (FileSystemInfo subEntry in ymDir.EnumerateFileSystemInfos())
-                            {
-                                if (DesktopClassifier.ShouldIgnoreEntry(subEntry.Name, subEntry.FullName))
-                                {
-                                    continue;
-                                }
-                                string subNorm = NormalizePath(subEntry.FullName);
-                                if (!resultsByPath.ContainsKey(subNorm))
-                                {
-                                    resultsByPath[subNorm] = BuildSearchItem(subEntry, tag);
-                                }
-                            }
-                        }
-                        catch { }
-                        continue;
-                    }
-
-                    if (resultsByPath.ContainsKey(normPath))
-                    {
-                        continue;
-                    }
-
-                    resultsByPath[normPath] = BuildSearchItem(entry, tag);
-                }
-            }
-            catch
-            {
-                // 忽略无权限访问或离线磁盘异常，保证其他标签正常检索
-            }
+            ScanTagDirectory(
+                new DirectoryInfo(tag.TargetDir),
+                tag,
+                allTagDirs,
+                notesMap,
+                resultsByPath,
+                includeSubFolders,
+                currentDepth: 0,
+                maxDepth: maxDepth);
         }
 
         // 2. 融合未撤销的历史归档记录（防止标签路径修改后旧归档文件失联）
@@ -148,10 +118,10 @@ public sealed class GlobalSearchService
                     Color = "#475569",
                 };
 
-            resultsByPath[normDest] = BuildSearchItem(entry, displayTag);
+            resultsByPath[normDest] = BuildSearchItem(entry, displayTag, notesMap);
         }
 
-        // 3. 关键词与分类过滤，并按修改时间倒序输出
+        // 3. 多关键词 + 拼音首字母 + 分类过滤，并按修改时间倒序输出
         string kw = keyword.Trim();
         return resultsByPath.Values
             .Where(item =>
@@ -162,15 +132,73 @@ public sealed class GlobalSearchService
                 }
                 if (!string.IsNullOrEmpty(kw))
                 {
-                    return item.Name.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                        || item.TagDisplayPath.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                        || item.FullPath.Contains(kw, StringComparison.OrdinalIgnoreCase);
+                    return PinyinHelper.MatchesMultiKeyword(
+                        kw,
+                        item.Name,
+                        item.TagDisplayPath,
+                        item.Note,
+                        item.FullPath);
                 }
                 return true;
             })
             .OrderByDescending(i => i.ModifiedTime)
             .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static void ScanTagDirectory(
+        DirectoryInfo dir,
+        TagRule tag,
+        HashSet<string> allTagDirs,
+        Dictionary<string, string> notesMap,
+        Dictionary<string, GlobalSearchItem> resultsByPath,
+        bool includeSubFolders,
+        int currentDepth,
+        int maxDepth)
+    {
+        try
+        {
+            foreach (FileSystemInfo entry in dir.EnumerateFileSystemInfos())
+            {
+                if (DesktopClassifier.ShouldIgnoreEntry(entry.Name, entry.FullName))
+                {
+                    continue;
+                }
+
+                string normPath = NormalizePath(entry.FullName);
+
+                // 若该子目录独立绑定了其他子标签，则不重复归入父标签扫描
+                if (entry is DirectoryInfo && !tag.IsSubTag && allTagDirs.Contains(normPath))
+                {
+                    continue;
+                }
+
+                // 若为按“yyyy-MM”自动创建的年月归档子目录，始终展开扫描其内部文件
+                if (entry is DirectoryInfo ymDir && currentDepth == 0 && YearMonthDirRegex.IsMatch(ymDir.Name))
+                {
+                    ScanTagDirectory(ymDir, tag, allTagDirs, notesMap, resultsByPath, includeSubFolders, 1, maxDepth);
+                    continue;
+                }
+
+                if (!resultsByPath.ContainsKey(normPath))
+                {
+                    resultsByPath[normPath] = BuildSearchItem(entry, tag, notesMap);
+                }
+
+                // 若启用“深度检索子文件夹”，继续递归扫描非噪声子目录内的深层文件
+                if (includeSubFolders &&
+                    entry is DirectoryInfo subDir &&
+                    currentDepth < maxDepth &&
+                    !DeepScanIgnoredDirs.Contains(subDir.Name))
+                {
+                    ScanTagDirectory(subDir, tag, allTagDirs, notesMap, resultsByPath, includeSubFolders, currentDepth + 1, maxDepth);
+                }
+            }
+        }
+        catch
+        {
+            // 忽略无权限访问或离线磁盘异常，保证其他标签正常检索
+        }
     }
 
     private static List<TagRule> ResolveTargetTags(List<TagRule> allTags, string? tagId)
@@ -186,7 +214,6 @@ public sealed class GlobalSearchService
             return new List<TagRule>();
         }
 
-        // 选中主标签时，自动聚合其下所有子标签一起检索
         if (!selected.IsSubTag)
         {
             var set = new List<TagRule> { selected };
@@ -197,7 +224,10 @@ public sealed class GlobalSearchService
         return new List<TagRule> { selected };
     }
 
-    private static GlobalSearchItem BuildSearchItem(FileSystemInfo entry, TagRule tag)
+    private static GlobalSearchItem BuildSearchItem(
+        FileSystemInfo entry,
+        TagRule tag,
+        Dictionary<string, string> notesMap)
     {
         bool isDir = entry is DirectoryInfo;
         long size = 0;
@@ -205,6 +235,9 @@ public sealed class GlobalSearchService
         {
             try { size = fi.Length; } catch { size = 0; }
         }
+
+        string norm = NormalizePath(entry.FullName);
+        notesMap.TryGetValue(norm, out string? note);
 
         return new GlobalSearchItem
         {
@@ -218,18 +251,13 @@ public sealed class GlobalSearchService
             TagId = tag.Id,
             TagDisplayPath = tag.EffectiveDisplayPath,
             TagColor = tag.Color,
+            Note = note ?? string.Empty,
         };
     }
 
     private static string NormalizePath(string path)
     {
-        try
-        {
-            return Path.GetFullPath(path).TrimEnd('\\');
-        }
-        catch
-        {
-            return path.TrimEnd('\\');
-        }
+        try { return Path.GetFullPath(path).TrimEnd('\\'); }
+        catch { return path.TrimEnd('\\'); }
     }
 }

@@ -1,0 +1,125 @@
+<Window x:Class="DeskTag.Views.QuickPreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="快速预览"
+        Icon="pack://application:,,,/Assets/desktag.ico"
+        Width="740"
+        Height="560"
+        MinWidth="460"
+        MinHeight="340"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgCanvasBrush}"
+        FontFamily="Microsoft YaHei UI, Segoe UI"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶部文件信息栏 -->
+        <Border Style="{StaticResource SurfaceCard}" Padding="14,10" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Image x:Name="FileIconImage" Width="26" Height="26" Margin="0,0,10,0" VerticalAlignment="Center"/>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="FileNameText"
+                               FontSize="15"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="FileMetaText"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,2,0,0"/>
+                    <TextBlock x:Name="FileNoteText"
+                               FontSize="12"
+                               Foreground="{DynamicResource AccentBrush}"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed"
+                               Margin="0,3,0,0"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <Button Content="打开" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="OpenExternal_Click"/>
+                    <Button Content="定位" Style="{StaticResource FluentButton}" Click="Locate_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 中间内容预览区（支持图片 / 文本代码 / 通用信息卡三态切换） -->
+        <Border Grid.Row="1" Style="{StaticResource SurfaceCard}" ClipToBounds="True" Padding="10">
+            <Grid>
+                <!-- 1. 图片预览 -->
+                <ScrollViewer x:Name="ImagePreviewHost"
+                              Visibility="Collapsed"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Auto">
+                    <Image x:Name="PreviewImage"
+                           Stretch="Uniform"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                </ScrollViewer>
+
+                <!-- 2. 文本与代码预览 -->
+                <TextBox x:Name="TextPreviewBox"
+                         Visibility="Collapsed"
+                         IsReadOnly="True"
+                         BorderThickness="0"
+                         Background="Transparent"
+                         Foreground="{DynamicResource TextPrimaryBrush}"
+                         FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                         FontSize="13"
+                         TextWrapping="Wrap"
+                         AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto"
+                         HorizontalScrollBarVisibility="Auto"
+                         Padding="6"/>
+
+                <!-- 3. 文件夹或其他格式信息摘要卡 -->
+                <StackPanel x:Name="SummaryPreviewHost"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            MaxWidth="480">
+                    <Image x:Name="SummaryBigIcon" Width="48" Height="48" Margin="0,0,0,12"/>
+                    <TextBlock x:Name="SummaryTitleText"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"/>
+                    <TextBlock x:Name="SummaryDetailText"
+                               FontSize="13"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 底部提示 -->
+        <Grid Grid.Row="2" Margin="2,10,2,0">
+            <TextBlock Text="按 Space（空格）或 Esc 立即关闭预览 · 不占用文件句柄，关闭后可直接归档"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       VerticalAlignment="Center"/>
+            <Button Content="关闭 (Esc)"
+                    Style="{StaticResource FluentButton}"
+                    HorizontalAlignment="Right"
+                    Click="Close_Click"/>
+        </Grid>
+    </Grid>
+</Window>

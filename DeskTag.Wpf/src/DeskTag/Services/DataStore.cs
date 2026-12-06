@@ -402,13 +402,106 @@ public sealed class DataStore
             state.UpdateRepoSlug = string.IsNullOrWhiteSpace(imported.UpdateRepoSlug)
                 ? UpdateCheckService.DefaultRepoSlug
                 : imported.UpdateRepoSlug;
+            state.DeepSearchSubFolders = imported.DeepSearchSubFolders;
             state.AutoRuleMode = imported.AutoRuleMode;
             state.CooldownHours = imported.CooldownHours;
+            if (imported.FileNotes is not null)
+            {
+                state.FileNotes = new Dictionary<string, string>(imported.FileNotes, StringComparer.OrdinalIgnoreCase);
+            }
             state.InitializedDefaults = true;
         });
 
         return imported.Tags.Count;
     }
+
+    #region 文件一句话备注管理
+
+    public string GetFileNote(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return string.Empty;
+        string key = NormalizeNoteKey(filePath);
+        Dictionary<string, string> notes = Load().FileNotes;
+        if (notes is null) return string.Empty;
+        foreach (var kv in notes)
+        {
+            if (string.Equals(NormalizeNoteKey(kv.Key), key, StringComparison.OrdinalIgnoreCase))
+            {
+                return kv.Value;
+            }
+        }
+        return string.Empty;
+    }
+
+    public Dictionary<string, string> GetAllFileNotesSnapshot()
+    {
+        Dictionary<string, string>? raw = Load().FileNotes;
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (raw is null) return map;
+        foreach (var kv in raw)
+        {
+            if (!string.IsNullOrWhiteSpace(kv.Value))
+            {
+                map[NormalizeNoteKey(kv.Key)] = kv.Value;
+            }
+        }
+        return map;
+    }
+
+    public void SetFileNote(string filePath, string? note)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        string key = NormalizeNoteKey(filePath);
+        string clean = note?.Trim() ?? string.Empty;
+
+        Update(state =>
+        {
+            state.FileNotes ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            RemoveKeyIgnoreCase(state.FileNotes, key);
+            if (!string.IsNullOrEmpty(clean))
+            {
+                state.FileNotes[key] = clean;
+            }
+        });
+    }
+
+    /// <summary>当文件被归档或撤销移动时，同步迁移其绑定的备注路径。</summary>
+    public void MigrateFileNotePath(string oldPath, string newPath)
+    {
+        if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newPath)) return;
+        string oldKey = NormalizeNoteKey(oldPath);
+        string newKey = NormalizeNoteKey(newPath);
+        if (string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase)) return;
+
+        Update(state =>
+        {
+            if (state.FileNotes is null || state.FileNotes.Count == 0) return;
+            string? existingKey = state.FileNotes.Keys.FirstOrDefault(
+                k => string.Equals(NormalizeNoteKey(k), oldKey, StringComparison.OrdinalIgnoreCase));
+            if (existingKey is null) return;
+
+            string val = state.FileNotes[existingKey];
+            state.FileNotes.Remove(existingKey);
+            RemoveKeyIgnoreCase(state.FileNotes, newKey);
+            state.FileNotes[newKey] = val;
+        });
+    }
+
+    private static void RemoveKeyIgnoreCase(Dictionary<string, string> map, string targetKey)
+    {
+        List<string> toRemove = map.Keys
+            .Where(k => string.Equals(NormalizeNoteKey(k), targetKey, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        foreach (string k in toRemove) map.Remove(k);
+    }
+
+    private static string NormalizeNoteKey(string path)
+    {
+        try { return Path.GetFullPath(path).TrimEnd('\\'); }
+        catch { return path.TrimEnd('\\'); }
+    }
+
+    #endregion
 
     /// <summary>删除标签；若删除的是主标签，其下子标签将安全提升为主标签以免丢失映射。</summary>
     public void DeleteTag(string tagId)

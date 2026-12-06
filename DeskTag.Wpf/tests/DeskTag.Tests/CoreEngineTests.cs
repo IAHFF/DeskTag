@@ -459,6 +459,76 @@ public sealed class CoreEngineTests : IDisposable
         Assert.Equal(oldTimeUtc, File.GetLastWriteTimeUtc(movedFile));
     }
 
+    [Fact]
+    public void PinyinHelper_ExtractsInitialsAndMatchesMultiKeyword()
+    {
+        Assert.Contains("gz", PinyinHelper.GetInitials("工作文档"));
+        Assert.Contains("fp", PinyinHelper.GetInitials("电子发票.pdf"));
+
+        // 空格多关键词 + 拼音首字母跨字段组合命中
+        Assert.True(PinyinHelper.MatchesMultiKeyword("gz fp", "电子发票.pdf", "#工作文档", "差旅报销"));
+        Assert.True(PinyinHelper.MatchesMultiKeyword("clbx 发票", "电子发票.pdf", "#工作文档", "差旅报销"));
+        Assert.False(PinyinHelper.MatchesMultiKeyword("gz ht", "电子发票.pdf", "#工作文档", "差旅报销"));
+    }
+
+    [Fact]
+    public void FileNotes_MigrateWithMoveAndUndo_AndAreSearchable()
+    {
+        string targetDir = Path.Combine(_archive, "NotesWork");
+        TagRule tag = _store.AddTag("工作", targetDir);
+
+        string src = Path.Combine(_desktop, "IMG_4821.png");
+        File.WriteAllBytes(src, new byte[] { 1, 2, 3 });
+        _store.SetFileNote(src, "北京出差高铁电子回单");
+
+        // 归档后备注自动迁移到目标路径
+        MoveResult res = _mover.MoveItem(src, tag);
+        Assert.True(res.Ok);
+        string dest = Path.Combine(targetDir, "IMG_4821.png");
+        Assert.Equal("北京出差高铁电子回单", _store.GetFileNote(dest));
+        Assert.Equal(string.Empty, _store.GetFileNote(src));
+
+        // 全局检索支持通过备注原文或备注拼音首字母找回看不出内容的图片文件
+        var search = new GlobalSearchService(_store);
+        List<GlobalSearchItem> byNote = search.Search(keyword: "高铁");
+        Assert.Single(byNote);
+        Assert.Equal("IMG_4821.png", byNote[0].Name);
+
+        List<GlobalSearchItem> byPinyin = search.Search(keyword: "bjcc");
+        Assert.Single(byPinyin);
+        Assert.Equal("IMG_4821.png", byPinyin[0].Name);
+
+        // 撤销归档后备注也随文件退回原路径
+        var (ok, _) = _mover.UndoLatest();
+        Assert.True(ok);
+        Assert.Equal("北京出差高铁电子回单", _store.GetFileNote(src));
+    }
+
+    [Fact]
+    public void GlobalSearch_DeepSubFolderScanFindsNestedFilesAndSkipsNoiseDirs()
+    {
+        string workDir = Path.Combine(_archive, "DeepWork");
+        string projectDir = Path.Combine(workDir, "项目A", "需求文档");
+        string gitDir = Path.Combine(workDir, "项目A", ".git");
+        Directory.CreateDirectory(projectDir);
+        Directory.CreateDirectory(gitDir);
+
+        File.WriteAllText(Path.Combine(projectDir, "接口说明.pdf"), "api");
+        File.WriteAllText(Path.Combine(gitDir, "config"), "git-noise");
+
+        TagRule work = _store.AddTag("工作", workDir);
+        var search = new GlobalSearchService(_store);
+
+        // 默认浅层扫描仅返回顶层“项目A”，不含深层文件
+        Assert.Empty(search.Search(tagId: work.Id, keyword: "接口说明", includeSubFolders: false));
+
+        // 开启深度扫描应找到深层“接口说明.pdf”，同时自动过滤 .git 噪声目录
+        List<GlobalSearchItem> deepFound = search.Search(tagId: work.Id, keyword: "接口说明", includeSubFolders: true);
+        Assert.Single(deepFound);
+        Assert.Equal("接口说明.pdf", deepFound[0].Name);
+        Assert.Empty(search.Search(tagId: work.Id, keyword: "config", includeSubFolders: true));
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

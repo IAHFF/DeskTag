@@ -183,6 +183,8 @@ public sealed class AppDataState
     public string CustomInboxDir { get; set; } = string.Empty;
     /// <summary>GitHub Releases 更新检查仓库地址（格式：owner/repo）。</summary>
     public string UpdateRepoSlug { get; set; } = "IAHFF/DeskTag";
+    /// <summary>全局标签检索是否深入扫描归档文件夹内部子文件。</summary>
+    public bool DeepSearchSubFolders { get; set; }
     /// <summary>自动归档规则运行模式。</summary>
     public AutoRuleMode AutoRuleMode { get; set; } = AutoRuleMode.Off;
     /// <summary>桌面冷却期（小时）：0 表示立即触发，大于 0 表示文件超过该小时数未修改再自动归档。</summary>
@@ -190,6 +192,8 @@ public sealed class AppDataState
     public List<TagRule> Tags { get; set; } = new();
     public List<MoveRecord> History { get; set; } = new();
     public List<PendingTask> PendingTasks { get; set; } = new();
+    /// <summary>文件一句话备注映射（Key：规范化绝对路径，Value：备注内容）。</summary>
+    public Dictionary<string, string> FileNotes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>桌面上的单个文件或文件夹条目。</summary>
@@ -202,6 +206,7 @@ public sealed class DesktopItem
     public long SizeBytes { get; set; }
     public DateTime ModifiedTime { get; set; }
     public string Extension { get; set; } = string.Empty;
+    public string Note { get; set; } = string.Empty;
 
     public string DisplayName => (IsDir ? "📁 " : "📄 ") + Name;
     [JsonIgnore]
@@ -238,10 +243,13 @@ public sealed class GlobalSearchItem
     public string TagId { get; set; } = string.Empty;
     public string TagDisplayPath { get; set; } = string.Empty;
     public string TagColor { get; set; } = "#2563EB";
+    public string Note { get; set; } = string.Empty;
 
     public string DisplayName => (IsDir ? "📁 " : "📄 ") + Name;
     [JsonIgnore]
     public ImageSource? FileIcon => ShellIconService.GetIcon(FullPath, IsDir);
+    [JsonIgnore]
+    public string SubtitleDisplay => string.IsNullOrWhiteSpace(Note) ? ParentDir : $"📝 {Note}   ·   {ParentDir}";
     public string CategoryDisplay => Category.ToDisplayName();
     public string SizeDisplay => DesktopItem.FormatSize(SizeBytes, IsDir);
     public string ModifiedDisplay => ModifiedTime.ToString("yyyy-MM-dd HH:mm");
