@@ -49,6 +49,7 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <Button x:Name="TranslatePreviewBtn" Content="🌐 翻译" Style="{StaticResource FluentButton}" Margin="0,0,6,0" ToolTip="翻译选中文本 / 预览内容（图片将自动 OCR 识别）" Click="TranslatePreview_Click"/>
                     <Button Content="打开" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0" Click="OpenExternal_Click"/>
                     <Button Content="定位" Style="{StaticResource FluentButton}" Click="Locate_Click"/>
                 </StackPanel>

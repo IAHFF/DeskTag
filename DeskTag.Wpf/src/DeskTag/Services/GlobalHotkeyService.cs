@@ -6,8 +6,8 @@ using System.Windows.Interop;
 namespace DeskTag.Services;
 
 /// <summary>
-/// Win32 全局热键管理器：支持用户自定义任意修饰键 + 按键组合（默认 Alt + Q），
-/// 在任意软件中随处呼出 DeskTag 全局快速检索框。
+/// Win32 全局热键管理器：支持同时注册多组自定义修饰键 + 按键组合
+/// （全局快速检索、划词翻译、输入翻译、截图 OCR 翻译）。
 /// </summary>
 public sealed class GlobalHotkeyService : IDisposable
 {
@@ -16,7 +16,11 @@ public sealed class GlobalHotkeyService : IDisposable
     public const uint ModControl = 0x0002;
     public const uint ModShift = 0x0004;
     private const uint ModNoRepeat = 0x4000;
-    private const int HotkeyId = 0xD7A0;
+
+    public const int SearchHotkeyId = 0xD7A0;
+    public const int SelectionTranslateHotkeyId = 0xD7A1;
+    public const int InputTranslateHotkeyId = 0xD7A2;
+    public const int OcrTranslateHotkeyId = 0xD7A3;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -26,36 +30,68 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private HwndSource? _source;
     private IntPtr _hwnd;
-    private bool _registered;
-    private Action? _onTriggered;
+    private readonly Dictionary<int, Action> _callbacks = new();
 
-    public bool IsRegistered => _registered;
+    public bool IsRegistered => _callbacks.Count > 0;
 
+    public bool IsHotkeyRegistered(int hotkeyId) => _callbacks.ContainsKey(hotkeyId);
+
+    /// <summary>兼容旧版单热键注册接口（默认绑定到全局快速检索热键 ID）。</summary>
     public bool Register(Window hostWindow, uint modifiers, uint virtualKey, Action onTriggered)
-    {
-        _onTriggered = onTriggered;
-        _hwnd = new WindowInteropHelper(hostWindow).EnsureHandle();
-        if (_source is null)
-        {
-            _source = HwndSource.FromHwnd(_hwnd);
-            _source?.AddHook(WndProc);
-        }
+        => Register(hostWindow, SearchHotkeyId, modifiers, virtualKey, onTriggered);
 
-        Unregister();
+    /// <summary>注册指定 ID 的全局热键。</summary>
+    public bool Register(Window hostWindow, int hotkeyId, uint modifiers, uint virtualKey, Action onTriggered)
+    {
+        EnsureHook(hostWindow);
+        Unregister(hotkeyId);
+
         if (modifiers == 0 || virtualKey == 0)
         {
             return false;
         }
-        _registered = RegisterHotKey(_hwnd, HotkeyId, modifiers | ModNoRepeat, virtualKey);
-        return _registered;
+
+        if (RegisterHotKey(_hwnd, hotkeyId, modifiers | ModNoRepeat, virtualKey))
+        {
+            _callbacks[hotkeyId] = onTriggered;
+            return true;
+        }
+
+        return false;
     }
 
+    /// <summary>注销指定 ID 的全局热键。</summary>
+    public void Unregister(int hotkeyId)
+    {
+        if (_callbacks.Remove(hotkeyId) && _hwnd != IntPtr.Zero)
+        {
+            UnregisterHotKey(_hwnd, hotkeyId);
+        }
+    }
+
+    /// <summary>注销全部已注册的全局热键。</summary>
     public void Unregister()
     {
-        if (_registered && _hwnd != IntPtr.Zero)
+        if (_hwnd != IntPtr.Zero)
         {
-            UnregisterHotKey(_hwnd, HotkeyId);
-            _registered = false;
+            foreach (int id in _callbacks.Keys.ToList())
+            {
+                UnregisterHotKey(_hwnd, id);
+            }
+        }
+        _callbacks.Clear();
+    }
+
+    private void EnsureHook(Window hostWindow)
+    {
+        if (_hwnd == IntPtr.Zero)
+        {
+            _hwnd = new WindowInteropHelper(hostWindow).EnsureHandle();
+        }
+        if (_source is null && _hwnd != IntPtr.Zero)
+        {
+            _source = HwndSource.FromHwnd(_hwnd);
+            _source?.AddHook(WndProc);
         }
     }
 
@@ -100,10 +136,14 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WmHotKey && wParam.ToInt32() == HotkeyId)
+        if (msg == WmHotKey)
         {
-            _onTriggered?.Invoke();
-            handled = true;
+            int id = wParam.ToInt32();
+            if (_callbacks.TryGetValue(id, out Action? callback))
+            {
+                callback.Invoke();
+                handled = true;
+            }
         }
         return IntPtr.Zero;
     }

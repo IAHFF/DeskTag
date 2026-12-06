@@ -185,6 +185,20 @@ public partial class MainWindow
         noteItem.Click += (_, _) => EditFileNote(first.FullPath);
         GlobalSearchContextMenu.Items.Add(noteItem);
 
+        var translateItem = new MenuItem { Header = "🌐 翻译文件名 / 备注" };
+        translateItem.Click += (_, _) =>
+        {
+            string fileName = System.IO.Path.GetFileNameWithoutExtension(first.FullPath);
+            if (string.IsNullOrWhiteSpace(fileName)) fileName = first.Name;
+            string text = string.IsNullOrWhiteSpace(first.Note) ? fileName : $"{fileName}\n{first.Note}";
+            TranslateDirectText(text, "来源：全局检索文件名翻译");
+        };
+        GlobalSearchContextMenu.Items.Add(translateItem);
+
+        var virtualTagsItem = new MenuItem { Header = "管理虚拟副标签（一文件多标签）..." };
+        virtualTagsItem.Click += (_, _) => ManageVirtualTags(first);
+        GlobalSearchContextMenu.Items.Add(virtualTagsItem);
+
         var copyPathItem = new MenuItem { Header = "复制完整路径" };
         copyPathItem.Click += (_, _) =>
         {
@@ -217,6 +231,24 @@ public partial class MainWindow
         var recycleItem = new MenuItem { Header = selected.Count == 1 ? "移入回收站" : $"将选中的 {selected.Count} 项移入回收站" };
         recycleItem.Click += (_, _) => RecycleSelectedGlobalItems(selected);
         GlobalSearchContextMenu.Items.Add(recycleItem);
+    }
+
+    private void ManageVirtualTags(GlobalSearchItem item)
+    {
+        List<TagRule> allTags = _store.ListTags();
+        List<string> currentIds = _store.GetVirtualTagIds(item.FullPath);
+        var dlg = new VirtualTagsDialog(item.FullPath, item.TagId, item.TagDisplayPath, allTags, currentIds)
+        {
+            Owner = this,
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            _store.SetVirtualTagIds(item.FullPath, dlg.SelectedVirtualTagIds);
+            RefreshGlobalSearch();
+            StatusBarText.Text = dlg.SelectedVirtualTagIds.Count > 0
+                ? $"已为“{item.Name}”关联 {dlg.SelectedVirtualTagIds.Count} 个虚拟副标签"
+                : $"已清空“{item.Name}”的虚拟副标签";
+        }
     }
 
     private void RecycleSelectedGlobalItems(List<GlobalSearchItem> items)

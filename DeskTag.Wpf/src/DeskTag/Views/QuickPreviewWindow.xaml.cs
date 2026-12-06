@@ -29,6 +29,11 @@ public partial class QuickPreviewWindow : Window
     };
 
     private readonly string _targetPath;
+    private bool _isImagePreview;
+    private bool _isTextPreview;
+
+    /// <summary>请求使用内置翻译窗翻译指定文本（参数：待翻译文本、来源提示）。</summary>
+    public event Action<string, string?>? TranslateTextRequested;
 
     public QuickPreviewWindow(string targetPath, string note = "")
     {
@@ -111,6 +116,7 @@ public partial class QuickPreviewWindow : Window
 
             PreviewImage.Source = bmp;
             ImagePreviewHost.Visibility = Visibility.Visible;
+            _isImagePreview = true;
             FileMetaText.Text += $"  ·  {bmp.PixelWidth}×{bmp.PixelHeight}";
             return true;
         }
@@ -143,6 +149,7 @@ public partial class QuickPreviewWindow : Window
 
             TextPreviewBox.Text = content;
             TextPreviewBox.Visibility = Visibility.Visible;
+            _isTextPreview = true;
             return true;
         }
         catch
@@ -192,6 +199,55 @@ public partial class QuickPreviewWindow : Window
     {
         ShellIntegration.OpenInExplorer(_targetPath, selectItem: true);
         Close();
+    }
+
+    private async void TranslatePreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (TranslateTextRequested is null) return;
+
+        if (_isTextPreview)
+        {
+            string selected = TextPreviewBox.SelectedText;
+            string text = !string.IsNullOrWhiteSpace(selected)
+                ? selected
+                : TextPreviewBox.Text;
+            if (text.Length > 4000) text = text[..4000];
+            TranslateTextRequested.Invoke(text, $"来源：快速预览 ({Path.GetFileName(_targetPath)})");
+            return;
+        }
+
+        if (_isImagePreview)
+        {
+            TranslatePreviewBtn.IsEnabled = false;
+            TranslatePreviewBtn.Content = "OCR 识别中...";
+            try
+            {
+                var (ok, text, err) = await WindowsOcrService.RecognizeImageFileAsync(_targetPath);
+                if (ok && !string.IsNullOrWhiteSpace(text))
+                {
+                    TranslateTextRequested.Invoke(text, $"来源：图片 OCR ({Path.GetFileName(_targetPath)})");
+                }
+                else
+                {
+                    System.Windows.MessageBox.Show(
+                        this,
+                        err ?? "未在图片中识别到文字内容。",
+                        "图片 OCR 翻译",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+            }
+            finally
+            {
+                TranslatePreviewBtn.Content = "🌐 翻译";
+                TranslatePreviewBtn.IsEnabled = true;
+            }
+            return;
+        }
+
+        string nameOnly = Path.GetFileNameWithoutExtension(_targetPath);
+        if (string.IsNullOrWhiteSpace(nameOnly)) nameOnly = Path.GetFileName(_targetPath);
+        TranslateTextRequested.Invoke(nameOnly, "来源：文件名翻译");
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

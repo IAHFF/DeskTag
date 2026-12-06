@@ -31,6 +31,8 @@ public partial class FloatingDropBar : Window
     public event Action<TagRule>? TagClicked;
     public event Action? ToggleMainRequested;
     public event Action? UndoRequested;
+    public event Action? TranslateRequested;
+    public event Action? OcrTranslateRequested;
     public event Action<double, double, bool>? LayoutStateChanged;
 
     public FloatingDropBar()
@@ -406,6 +408,17 @@ public partial class FloatingDropBar : Window
     private void OpenMainBtn_Click(object sender, RoutedEventArgs e)
     {
         ToggleMainRequested?.Invoke();
+    }
+
+    private void TranslateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        TranslateRequested?.Invoke();
+    }
+
+    private void TranslateBtn_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        OcrTranslateRequested?.Invoke();
     }
 
     private void HideBtn_Click(object sender, RoutedEventArgs e)

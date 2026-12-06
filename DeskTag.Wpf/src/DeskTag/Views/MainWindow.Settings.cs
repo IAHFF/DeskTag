@@ -54,6 +54,8 @@ public partial class MainWindow
             _ => 0,
         };
 
+        LoadTranslatorSettingsUi(state.Translator);
+
         _loadingSettings = false;
         RefreshContextMenuStatus();
     }
@@ -159,21 +161,24 @@ public partial class MainWindow
         AppDataState state = _store.Load();
         if (!state.GlobalHotkeyEnabled)
         {
-            _hotkeyService.Unregister();
-            StatusBarText.Text = "已关闭全局快捷键";
-            return;
+            _hotkeyService.Unregister(GlobalHotkeyService.SearchHotkeyId);
+            StatusBarText.Text = "已关闭全局检索快捷键";
         }
-
-        uint mods = state.GlobalHotkeyModifiers == 0 ? GlobalHotkeyService.ModAlt : state.GlobalHotkeyModifiers;
-        uint vk = state.GlobalHotkeyVirtualKey == 0 ? 0x51u : state.GlobalHotkeyVirtualKey;
-        string display = string.IsNullOrWhiteSpace(state.GlobalHotkeyDisplay) ? "Alt + Q" : state.GlobalHotkeyDisplay;
-
-        bool ok = _hotkeyService.Register(this, mods, vk, OpenQuickSearch);
-        StatusBarText.Text = ok ? $"已启用全局快捷键 {display}" : $"注册全局快捷键 {display} 失败（可能被其他软件占用）";
-        if (!ok && showWarningOnFail)
+        else
         {
-            WpfMessageBox.Show(this, $"快捷键 {display} 可能被其他软件占用，请在下方重新录制其他组合键。", "快捷键提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            uint mods = state.GlobalHotkeyModifiers == 0 ? GlobalHotkeyService.ModAlt : state.GlobalHotkeyModifiers;
+            uint vk = state.GlobalHotkeyVirtualKey == 0 ? 0x51u : state.GlobalHotkeyVirtualKey;
+            string display = string.IsNullOrWhiteSpace(state.GlobalHotkeyDisplay) ? "Alt + Q" : state.GlobalHotkeyDisplay;
+
+            bool ok = _hotkeyService.Register(this, GlobalHotkeyService.SearchHotkeyId, mods, vk, OpenQuickSearch);
+            StatusBarText.Text = ok ? $"已启用全局快捷键 {display}" : $"注册全局快捷键 {display} 失败（可能被其他软件占用）";
+            if (!ok && showWarningOnFail)
+            {
+                WpfMessageBox.Show(this, $"快捷键 {display} 可能被其他软件占用，请在下方重新录制其他组合键。", "快捷键提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
+
+        ApplyTranslatorHotkeys(showWarningOnFail);
     }
 
     private void HotkeyRecordBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)

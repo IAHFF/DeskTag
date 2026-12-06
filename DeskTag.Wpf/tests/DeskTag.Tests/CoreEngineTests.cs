@@ -529,6 +529,90 @@ public sealed class CoreEngineTests : IDisposable
         Assert.Empty(search.Search(tagId: work.Id, keyword: "config", includeSubFolders: true));
     }
 
+    [Fact]
+    public void VirtualSecondaryTags_CrossDirectorySearchAndMigrationWork()
+    {
+        string projDir = Path.Combine(_archive, "ProjectA");
+        string financeDir = Path.Combine(_archive, "Finance");
+        string backupDir = Path.Combine(_archive, "Backup");
+
+        TagRule projTag = _store.AddTag("项目A", projDir);
+        TagRule financeTag = _store.AddTag("财务发票", financeDir);
+        TagRule backupTag = _store.AddTag("归档备份", backupDir);
+
+        string src = Path.Combine(_desktop, "采购合同发票.pdf");
+        File.WriteAllText(src, "contract+invoice");
+        Assert.True(_mover.MoveItem(src, projTag).Ok);
+
+        string archivedPath = Path.Combine(projDir, "采购合同发票.pdf");
+        // 给物理存放在 #项目A 目录的文件附加虚拟副标签 #财务发票（物理文件不动）
+        _store.SetVirtualTagIds(archivedPath, new[] { financeTag.Id });
+
+        var search = new GlobalSearchService(_store);
+        // 1. 按 #财务发票 筛选，能直接找回物理位于 #项目A 下的文件
+        List<GlobalSearchItem> byFinance = search.Search(tagId: financeTag.Id);
+        Assert.Single(byFinance);
+        Assert.Equal("采购合同发票.pdf", byFinance[0].Name);
+        Assert.Contains("#项目A", byFinance[0].AllTagsDisplay);
+        Assert.Contains("#财务发票", byFinance[0].AllTagsDisplay);
+
+        // 2. 跨主/副标签多词拼音检索（同时搜 "项目A" 与 "cwfp"）
+        List<GlobalSearchItem> combo = search.Search(keyword: "项目A cwfp");
+        Assert.Single(combo);
+
+        // 3. 当文件被重新物理归档到 #归档备份 时，虚拟副标签自动跟随迁移
+        Assert.True(_mover.MoveItem(archivedPath, backupTag).Ok);
+        string movedAgain = Path.Combine(backupDir, "采购合同发票.pdf");
+        Assert.Contains(financeTag.Id, _store.GetVirtualTagIds(movedAgain));
+    }
+
+    [Fact]
+    public void CleanupPlanner_PrioritizesRulesHistoryAndProtectsShortcuts()
+    {
+        TagRule invoiceTag = _store.AddTag(new TagRule
+        {
+            Name = "发票",
+            TargetDir = Path.Combine(_archive, "Inv"),
+            AutoRuleEnabled = true,
+            AutoMatchKeywords = "发票",
+        });
+        TagRule designTag = _store.AddTag("设计图", Path.Combine(_archive, "Design"));
+        TagRule docsTag = _store.AddTag("工作文档", Path.Combine(_archive, "Docs"));
+
+        // 制造一条历史记录：过去把 .psd 归档到 #设计图
+        string oldPsd = Path.Combine(_desktop, "old.psd");
+        File.WriteAllText(oldPsd, "psd");
+        Assert.True(_mover.MoveItem(oldPsd, designTag).Ok);
+
+        var desktopItems = new List<DesktopItem>
+        {
+            new() { Name = "滴滴发票.pdf", FullPath = Path.Combine(_desktop, "滴滴发票.pdf"), Extension = ".pdf", Category = FileCategory.Document },
+            new() { Name = "海报.psd", FullPath = Path.Combine(_desktop, "海报.psd"), Extension = ".psd", Category = FileCategory.Image },
+            new() { Name = "会议纪要.docx", FullPath = Path.Combine(_desktop, "会议纪要.docx"), Extension = ".docx", Category = FileCategory.Document },
+            new() { Name = "微信.lnk", FullPath = Path.Combine(_desktop, "微信.lnk"), Extension = ".lnk", Category = FileCategory.App },
+        };
+
+        List<CleanupSuggestionItem> plan = CleanupPlanner.BuildPlan(desktopItems, _store.ListTags(), _store.Load().History);
+
+        // 1. 桌面快捷方式 微信.lnk 应被自动保护跳过
+        Assert.DoesNotContain(plan, p => p.Name == "微信.lnk");
+
+        // 2. 规则命中优先级最高且默认勾选
+        CleanupSuggestionItem invItem = plan.Single(p => p.Name == "滴滴发票.pdf");
+        Assert.True(invItem.IsSelected);
+        Assert.Equal(invoiceTag.Id, invItem.SelectedTag?.Id);
+
+        // 3. 历史习惯学习命中 .psd -> #设计图 且默认勾选
+        CleanupSuggestionItem psdItem = plan.Single(p => p.Name == "海报.psd");
+        Assert.True(psdItem.IsSelected);
+        Assert.Equal(designTag.Id, psdItem.SelectedTag?.Id);
+
+        // 4. 类型联想匹配 .docx -> #工作文档（温和建议，默认不自动勾选等用户确认）
+        CleanupSuggestionItem docItem = plan.Single(p => p.Name == "会议纪要.docx");
+        Assert.False(docItem.IsSelected);
+        Assert.Equal(docsTag.Id, docItem.SelectedTag?.Id);
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

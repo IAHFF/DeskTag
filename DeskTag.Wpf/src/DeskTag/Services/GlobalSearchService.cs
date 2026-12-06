@@ -48,6 +48,8 @@ public sealed class GlobalSearchService
         }
 
         Dictionary<string, string> notesMap = _store.GetAllFileNotesSnapshot();
+        Dictionary<string, List<string>> virtualTagsMap = _store.GetAllVirtualTagsSnapshot();
+        var tagMap = allTags.ToDictionary(t => t.Id);
 
         var allTagDirs = new HashSet<string>(
             allTags.Select(t => NormalizePath(t.TargetDir)),
@@ -75,6 +77,8 @@ public sealed class GlobalSearchService
                 tag,
                 allTagDirs,
                 notesMap,
+                virtualTagsMap,
+                tagMap,
                 resultsByPath,
                 includeSubFolders,
                 currentDepth: 0,
@@ -82,7 +86,6 @@ public sealed class GlobalSearchService
         }
 
         // 2. 融合未撤销的历史归档记录（防止标签路径修改后旧归档文件失联）
-        var tagMap = allTags.ToDictionary(t => t.Id);
         foreach (MoveRecord rec in _store.Load().History)
         {
             if (rec.Reverted || string.IsNullOrWhiteSpace(rec.DestPath))
@@ -118,10 +121,38 @@ public sealed class GlobalSearchService
                     Color = "#475569",
                 };
 
-            resultsByPath[normDest] = BuildSearchItem(entry, displayTag, notesMap);
+            resultsByPath[normDest] = BuildSearchItem(entry, displayTag, notesMap, virtualTagsMap, tagMap);
         }
 
-        // 3. 多关键词 + 拼音首字母 + 分类过滤，并按修改时间倒序输出
+        // 3. 融合通过“虚拟副标签”命中当前筛选标签的跨目录文件（一文件多标签核心能力）
+        foreach (var (normPath, vTagIds) in virtualTagsMap)
+        {
+            if (resultsByPath.ContainsKey(normPath))
+            {
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(tagId) && !vTagIds.Any(id => targetTagIds.Contains(id)))
+            {
+                continue;
+            }
+
+            bool existsDir = Directory.Exists(normPath);
+            bool existsFile = !existsDir && File.Exists(normPath);
+            if (!existsDir && !existsFile)
+            {
+                continue;
+            }
+
+            FileSystemInfo entry = existsDir ? new DirectoryInfo(normPath) : new FileInfo(normPath);
+            TagRule ownerTag = ResolvePhysicalOwnerTag(normPath, allTags)
+                ?? (tagMap.TryGetValue(vTagIds[0], out TagRule? firstVTag)
+                    ? firstVTag
+                    : new TagRule { Name = "已关联", DisplayPath = "#已关联", Color = "#475569" });
+
+            resultsByPath[normPath] = BuildSearchItem(entry, ownerTag, notesMap, virtualTagsMap, tagMap);
+        }
+
+        // 4. 多关键词 + 拼音首字母 + 分类过滤，并按修改时间倒序输出
         string kw = keyword.Trim();
         return resultsByPath.Values
             .Where(item =>
@@ -135,7 +166,7 @@ public sealed class GlobalSearchService
                     return PinyinHelper.MatchesMultiKeyword(
                         kw,
                         item.Name,
-                        item.TagDisplayPath,
+                        item.AllTagsDisplay,
                         item.Note,
                         item.FullPath);
                 }
@@ -146,11 +177,26 @@ public sealed class GlobalSearchService
             .ToList();
     }
 
+    private static TagRule? ResolvePhysicalOwnerTag(string normFilePath, List<TagRule> allTags)
+    {
+        // 优先匹配最长（最具体，如子标签）的目标目录前缀
+        return allTags
+            .Where(t => !string.IsNullOrWhiteSpace(t.TargetDir))
+            .OrderByDescending(t => t.TargetDir.Length)
+            .FirstOrDefault(t =>
+            {
+                string dirPrefix = NormalizePath(t.TargetDir) + "\\";
+                return normFilePath.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase);
+            });
+    }
+
     private static void ScanTagDirectory(
         DirectoryInfo dir,
         TagRule tag,
         HashSet<string> allTagDirs,
         Dictionary<string, string> notesMap,
+        Dictionary<string, List<string>> virtualTagsMap,
+        Dictionary<string, TagRule> tagMap,
         Dictionary<string, GlobalSearchItem> resultsByPath,
         bool includeSubFolders,
         int currentDepth,
@@ -167,37 +213,33 @@ public sealed class GlobalSearchService
 
                 string normPath = NormalizePath(entry.FullName);
 
-                // 若该子目录独立绑定了其他子标签，则不重复归入父标签扫描
                 if (entry is DirectoryInfo && !tag.IsSubTag && allTagDirs.Contains(normPath))
                 {
                     continue;
                 }
 
-                // 若为按“yyyy-MM”自动创建的年月归档子目录，始终展开扫描其内部文件
                 if (entry is DirectoryInfo ymDir && currentDepth == 0 && YearMonthDirRegex.IsMatch(ymDir.Name))
                 {
-                    ScanTagDirectory(ymDir, tag, allTagDirs, notesMap, resultsByPath, includeSubFolders, 1, maxDepth);
+                    ScanTagDirectory(ymDir, tag, allTagDirs, notesMap, virtualTagsMap, tagMap, resultsByPath, includeSubFolders, 1, maxDepth);
                     continue;
                 }
 
                 if (!resultsByPath.ContainsKey(normPath))
                 {
-                    resultsByPath[normPath] = BuildSearchItem(entry, tag, notesMap);
+                    resultsByPath[normPath] = BuildSearchItem(entry, tag, notesMap, virtualTagsMap, tagMap);
                 }
 
-                // 若启用“深度检索子文件夹”，继续递归扫描非噪声子目录内的深层文件
                 if (includeSubFolders &&
                     entry is DirectoryInfo subDir &&
                     currentDepth < maxDepth &&
                     !DeepScanIgnoredDirs.Contains(subDir.Name))
                 {
-                    ScanTagDirectory(subDir, tag, allTagDirs, notesMap, resultsByPath, includeSubFolders, currentDepth + 1, maxDepth);
+                    ScanTagDirectory(subDir, tag, allTagDirs, notesMap, virtualTagsMap, tagMap, resultsByPath, includeSubFolders, currentDepth + 1, maxDepth);
                 }
             }
         }
         catch
         {
-            // 忽略无权限访问或离线磁盘异常，保证其他标签正常检索
         }
     }
 
@@ -227,7 +269,9 @@ public sealed class GlobalSearchService
     private static GlobalSearchItem BuildSearchItem(
         FileSystemInfo entry,
         TagRule tag,
-        Dictionary<string, string> notesMap)
+        Dictionary<string, string> notesMap,
+        Dictionary<string, List<string>> virtualTagsMap,
+        Dictionary<string, TagRule> tagMap)
     {
         bool isDir = entry is DirectoryInfo;
         long size = 0;
@@ -238,6 +282,21 @@ public sealed class GlobalSearchService
 
         string norm = NormalizePath(entry.FullName);
         notesMap.TryGetValue(norm, out string? note);
+
+        var extraIds = new List<string>();
+        var extraNames = new List<string>();
+        if (virtualTagsMap.TryGetValue(norm, out List<string>? vIds))
+        {
+            foreach (string vid in vIds)
+            {
+                if (string.Equals(vid, tag.Id, StringComparison.Ordinal)) continue;
+                if (tagMap.TryGetValue(vid, out TagRule? vTag))
+                {
+                    extraIds.Add(vid);
+                    extraNames.Add(vTag.EffectiveDisplayPath);
+                }
+            }
+        }
 
         return new GlobalSearchItem
         {
@@ -251,6 +310,8 @@ public sealed class GlobalSearchService
             TagId = tag.Id,
             TagDisplayPath = tag.EffectiveDisplayPath,
             TagColor = tag.Color,
+            VirtualTagIds = extraIds,
+            VirtualTagsDisplay = string.Join(" ", extraNames),
             Note = note ?? string.Empty,
         };
     }

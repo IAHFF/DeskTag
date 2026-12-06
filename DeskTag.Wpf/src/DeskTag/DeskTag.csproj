@@ -2,14 +2,15 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>DeskTag</AssemblyName>
     <RootNamespace>DeskTag</RootNamespace>
-    <Version>3.3.0</Version>
+    <Version>3.4.0</Version>
     <Product>DeskTag</Product>
     <Description>Windows 桌面标签分类与自动归档工具</Description>
     <ApplicationIcon>Assets\desktag.ico</ApplicationIcon>

@@ -53,6 +53,7 @@ public partial class MainWindow : Window
     private readonly string _downloadsDir;
     private readonly FloatingDropBar _dropBar;
     private readonly QuickSearchWindow _quickSearchWindow;
+    private readonly TranslateWindow _translateWindow;
     private readonly GlobalHotkeyService _hotkeyService = new();
     private readonly Dictionary<FileCategory, ToggleButton> _categoryButtons = new();
 
@@ -92,6 +93,8 @@ public partial class MainWindow : Window
         _dropBar.TagClicked += OnDropBarTagClicked;
         _dropBar.ToggleMainRequested += ToggleMainWindow;
         _dropBar.UndoRequested += UndoLatest;
+        _dropBar.TranslateRequested += () => OpenTranslateInput();
+        _dropBar.OcrTranslateRequested += TriggerOcrTranslateAsync;
         _dropBar.LayoutStateChanged += OnDropBarLayoutChanged;
         _dropBar.RestoreLayout(
             initState.DropBarLeft,
@@ -100,6 +103,9 @@ public partial class MainWindow : Window
             initState.DropBarAutoHide);
 
         _quickSearchWindow = new QuickSearchWindow(_searchService, _store);
+        _translateWindow = new TranslateWindow(_store);
+        _translateWindow.OcrRequested += TriggerOcrTranslateAsync;
+        _translateWindow.OpenSettingsRequested += NavigateToTranslatorSettings;
 
         ThemeService.ThemeChanged += _ => Dispatcher.BeginInvoke(RefreshTags);
         ThemeService.StartFollowingSystemTheme(() => _store.Load().Theme);
@@ -406,11 +412,37 @@ public partial class MainWindow : Window
         var openAct = new MenuItem { Header = "在资源管理器中定位" };
         openAct.Click += (_, _) => ShellIntegration.OpenInExplorer(paths[0], selectItem: true);
         DesktopItemContextMenu.Items.Add(openAct);
+
+        var translateAct = new MenuItem { Header = "🌐 翻译文件名 / 备注" };
+        translateAct.Click += (_, _) =>
+        {
+            string fileName = Path.GetFileNameWithoutExtension(paths[0]);
+            if (string.IsNullOrWhiteSpace(fileName)) fileName = Path.GetFileName(paths[0]);
+            string note = _store.GetFileNote(paths[0]);
+            string text = string.IsNullOrWhiteSpace(note) ? fileName : $"{fileName}\n{note}";
+            TranslateDirectText(text, "来源：桌面收件箱文件名翻译");
+        };
+        DesktopItemContextMenu.Items.Add(translateAct);
     }
 
     private void RefreshDesktop_Click(object sender, RoutedEventArgs e) => RefreshDesktop();
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RenderDesktopGrid();
+
+    private void OpenCleanupWizard_Click(object sender, RoutedEventArgs e)
+    {
+        List<string> dirs = GetActiveInboxDirectories();
+        var wizard = new CleanupWizardWindow(_store, _mover, dirs) { Owner = this };
+        wizard.ShowDialog();
+        if (wizard.ExecutedAny)
+        {
+            RefreshDesktop();
+            RefreshGlobalSearch();
+            RefreshHistory();
+            RefreshPending();
+            StatusBarText.Text = "桌面一键大扫除已完成，随时可用 Ctrl+Z 撤销";
+        }
+    }
 
     #endregion
 
@@ -421,6 +453,11 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(filePath)) return;
         string note = _store.GetFileNote(filePath);
         var preview = new QuickPreviewWindow(filePath, note) { Owner = this };
+        preview.TranslateTextRequested += (text, tag) =>
+        {
+            preview.Close();
+            TranslateDirectText(text, tag);
+        };
         preview.ShowDialog();
     }
 
@@ -496,6 +533,8 @@ public partial class MainWindow : Window
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("打开 DeskTag 主窗口", null, (_, _) => Dispatcher.Invoke(ShowAndActivate));
         menu.Items.Add("全局快速检索", null, (_, _) => Dispatcher.Invoke(OpenQuickSearch));
+        menu.Items.Add("打开翻译窗口 (CS 专业版)", null, (_, _) => Dispatcher.Invoke(() => OpenTranslateInput()));
+        menu.Items.Add("截图 OCR 翻译", null, (_, _) => Dispatcher.Invoke(TriggerOcrTranslateAsync));
         menu.Items.Add("显示 / 隐藏桌面悬浮拖拽栏", null, (_, _) => Dispatcher.Invoke(ToggleDropBar));
         menu.Items.Add("撤销最近一次归档", null, (_, _) => Dispatcher.Invoke(UndoLatest));
         menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -596,6 +635,7 @@ public partial class MainWindow : Window
         _pendingTimer.Stop();
         _autoRuleTimer.Stop();
         _quickSearchWindow.Close();
+        _translateWindow.ForceClose();
         _dropBar.Close();
         if (_trayIcon is not null)
         {
@@ -628,6 +668,7 @@ public partial class MainWindow : Window
         _pendingTimer.Stop();
         _autoRuleTimer.Stop();
         _quickSearchWindow.Close();
+        _translateWindow.ForceClose();
         _dropBar.Close();
         if (_trayIcon is not null)
         {

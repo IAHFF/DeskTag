@@ -169,8 +169,9 @@ public sealed class FileMoverService
         }
 
         string tagLabel = tag.EffectiveDisplayPath.TrimStart('#');
-        // 同步迁移该文件/文件夹绑定的一句话备注，确保归档后备注不丢失
+        // 同步迁移该文件/文件夹绑定的一句话备注与虚拟副标签，确保归档后关联不丢失
         _store.MigrateFileNotePath(src, dest);
+        _store.MigrateVirtualTagsPath(src, dest);
         var record = new MoveRecord
         {
             TagId = tag.Id,
@@ -277,6 +278,7 @@ public sealed class FileMoverService
         }
 
         _store.MigrateFileNotePath(record.DestPath, restoreTarget);
+        _store.MigrateVirtualTagsPath(record.DestPath, restoreTarget);
         _store.Update(state =>
         {
             MoveRecord? target = state.History.FirstOrDefault(r => r.Id == recordId);

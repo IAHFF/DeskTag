@@ -194,6 +194,10 @@ public sealed class AppDataState
     public List<PendingTask> PendingTasks { get; set; } = new();
     /// <summary>文件一句话备注映射（Key：规范化绝对路径，Value：备注内容）。</summary>
     public Dictionary<string, string> FileNotes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>一文件多标签：文件附加的虚拟副标签 ID 列表（Key：规范化绝对路径，不改变物理存储目录）。</summary>
+    public Dictionary<string, List<string>> VirtualFileTags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Pot 风格内置翻译模块配置。</summary>
+    public TranslatorSettings Translator { get; set; } = new();
 }
 
 /// <summary>桌面上的单个文件或文件夹条目。</summary>
@@ -243,11 +247,18 @@ public sealed class GlobalSearchItem
     public string TagId { get; set; } = string.Empty;
     public string TagDisplayPath { get; set; } = string.Empty;
     public string TagColor { get; set; } = "#2563EB";
+    public List<string> VirtualTagIds { get; set; } = new();
+    public string VirtualTagsDisplay { get; set; } = string.Empty;
     public string Note { get; set; } = string.Empty;
 
     public string DisplayName => (IsDir ? "📁 " : "📄 ") + Name;
     [JsonIgnore]
     public ImageSource? FileIcon => ShellIconService.GetIcon(FullPath, IsDir);
+    /// <summary>完整标签展示（物理主标签 + 可选虚拟副标签）。</summary>
+    [JsonIgnore]
+    public string AllTagsDisplay => string.IsNullOrWhiteSpace(VirtualTagsDisplay)
+        ? TagDisplayPath
+        : $"{TagDisplayPath}  (+ {VirtualTagsDisplay})";
     [JsonIgnore]
     public string SubtitleDisplay => string.IsNullOrWhiteSpace(Note) ? ParentDir : $"📝 {Note}   ·   {ParentDir}";
     public string CategoryDisplay => Category.ToDisplayName();

@@ -409,6 +409,14 @@ public sealed class DataStore
             {
                 state.FileNotes = new Dictionary<string, string>(imported.FileNotes, StringComparer.OrdinalIgnoreCase);
             }
+            if (imported.VirtualFileTags is not null)
+            {
+                state.VirtualFileTags = new Dictionary<string, List<string>>(imported.VirtualFileTags, StringComparer.OrdinalIgnoreCase);
+            }
+            if (imported.Translator is not null)
+            {
+                state.Translator = imported.Translator;
+            }
             state.InitializedDefaults = true;
         });
 
@@ -503,6 +511,85 @@ public sealed class DataStore
 
     #endregion
 
+    #region 一文件多标签（虚拟副标签管理）
+
+    public List<string> GetVirtualTagIds(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return new List<string>();
+        string key = NormalizeNoteKey(filePath);
+        Dictionary<string, List<string>>? map = Load().VirtualFileTags;
+        if (map is null) return new List<string>();
+
+        foreach (var kv in map)
+        {
+            if (string.Equals(NormalizeNoteKey(kv.Key), key, StringComparison.OrdinalIgnoreCase))
+            {
+                return kv.Value.Distinct(StringComparer.Ordinal).ToList();
+            }
+        }
+        return new List<string>();
+    }
+
+    public Dictionary<string, List<string>> GetAllVirtualTagsSnapshot()
+    {
+        Dictionary<string, List<string>>? raw = Load().VirtualFileTags;
+        var result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (raw is null) return result;
+        foreach (var kv in raw)
+        {
+            List<string> valid = kv.Value.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
+            if (valid.Count > 0)
+            {
+                result[NormalizeNoteKey(kv.Key)] = valid;
+            }
+        }
+        return result;
+    }
+
+    public void SetVirtualTagIds(string filePath, IEnumerable<string> tagIds)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        string key = NormalizeNoteKey(filePath);
+        List<string> distinct = tagIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
+
+        Update(state =>
+        {
+            state.VirtualFileTags ??= new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            List<string> oldKeys = state.VirtualFileTags.Keys
+                .Where(k => string.Equals(NormalizeNoteKey(k), key, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (string k in oldKeys) state.VirtualFileTags.Remove(k);
+
+            if (distinct.Count > 0)
+            {
+                state.VirtualFileTags[key] = distinct;
+            }
+        });
+    }
+
+    /// <summary>文件物理移动或撤销时，同步迁移其绑定的虚拟副标签路径。</summary>
+    public void MigrateVirtualTagsPath(string oldPath, string newPath)
+    {
+        if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newPath)) return;
+        string oldKey = NormalizeNoteKey(oldPath);
+        string newKey = NormalizeNoteKey(newPath);
+        if (string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase)) return;
+
+        Update(state =>
+        {
+            if (state.VirtualFileTags is null || state.VirtualFileTags.Count == 0) return;
+            string? existingKey = state.VirtualFileTags.Keys.FirstOrDefault(
+                k => string.Equals(NormalizeNoteKey(k), oldKey, StringComparison.OrdinalIgnoreCase));
+            if (existingKey is null) return;
+
+            List<string> val = state.VirtualFileTags[existingKey];
+            state.VirtualFileTags.Remove(existingKey);
+            state.VirtualFileTags[newKey] = val;
+        });
+    }
+
+    #endregion
+
     /// <summary>删除标签；若删除的是主标签，其下子标签将安全提升为主标签以免丢失映射。</summary>
     public void DeleteTag(string tagId)
     {
@@ -514,6 +601,17 @@ public sealed class DataStore
             }
             state.Tags.RemoveAll(t => t.Id == tagId);
             state.PendingTasks.RemoveAll(p => p.TagId == tagId);
+            if (state.VirtualFileTags is not null)
+            {
+                foreach (string key in state.VirtualFileTags.Keys.ToList())
+                {
+                    state.VirtualFileTags[key].RemoveAll(id => string.Equals(id, tagId, StringComparison.Ordinal));
+                    if (state.VirtualFileTags[key].Count == 0)
+                    {
+                        state.VirtualFileTags.Remove(key);
+                    }
+                }
+            }
         });
     }
 

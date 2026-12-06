@@ -34,6 +34,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <TextBlock Text="DeskTag 拖拽归档"
@@ -42,22 +43,30 @@
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            VerticalAlignment="Center"/>
 
+                <Button Grid.Column="1"
+                        Content="译"
+                        ToolTip="左键：打开翻译窗口 (Alt+W)&#x0a;右键：截图 OCR 翻译 (Alt+S)"
+                        Style="{StaticResource IconMiniButton}"
+                        Margin="4,0,0,0"
+                        Click="TranslateBtn_Click"
+                        MouseRightButtonUp="TranslateBtn_RightClick"/>
+
                 <Button x:Name="CollapseBtn"
-                        Grid.Column="1"
+                        Grid.Column="2"
                         Content="−"
                         ToolTip="折叠/展开悬浮栏"
                         Style="{StaticResource IconMiniButton}"
                         Margin="4,0,0,0"
                         Click="CollapseBtn_Click"/>
 
-                <Button Grid.Column="2"
+                <Button Grid.Column="3"
                         Content="主"
                         ToolTip="打开 / 最小化 DeskTag 主窗口"
                         Style="{StaticResource IconMiniButton}"
                         Margin="4,0,0,0"
                         Click="OpenMainBtn_Click"/>
 
-                <Button Grid.Column="3"
+                <Button Grid.Column="4"
                         Content="×"
                         ToolTip="隐藏悬浮栏（可从系统托盘重新打开）"
                         Style="{StaticResource IconMiniButton}"

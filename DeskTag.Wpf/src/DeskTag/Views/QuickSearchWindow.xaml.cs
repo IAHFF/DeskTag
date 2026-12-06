@@ -74,7 +74,7 @@ public partial class QuickSearchWindow : Window
         List<GlobalSearchItem> filtered = string.IsNullOrEmpty(kw)
             ? _cachedAll.Take(30).ToList()
             : _cachedAll.Where(i =>
-                PinyinHelper.MatchesMultiKeyword(kw, i.Name, i.TagDisplayPath, i.Note, i.FullPath))
+                PinyinHelper.MatchesMultiKeyword(kw, i.Name, i.AllTagsDisplay, i.Note, i.FullPath))
             .Take(40)
             .ToList();
 
