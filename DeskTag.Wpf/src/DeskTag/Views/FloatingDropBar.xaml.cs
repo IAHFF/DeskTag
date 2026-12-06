@@ -17,7 +17,8 @@ public partial class FloatingDropBar : Window
     private bool _collapsed;
 
     public event Action<string, List<string>>? FilesDropped;
-    public event Action? OpenMainRequested;
+    public event Action<TagRule>? TagClicked;
+    public event Action? ToggleMainRequested;
 
     public FloatingDropBar()
     {
@@ -63,12 +64,14 @@ public partial class FloatingDropBar : Window
         WpfColor accentColor = ParseColorOrDefault(tag.Color);
         var accentBrush = new SolidColorBrush(accentColor);
         var normalBg = new SolidColorBrush(Colors.White);
+        var hoverBg = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#F8FAFC"));
         var dragBg = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#EFF6FF"));
         var normalBorder = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#E2E8F0"));
+        var hoverBorder = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#CBD5E1"));
 
         var hintText = new TextBlock
         {
-            Text = "拖入文件/文件夹到此归档",
+            Text = "拖入归档 · 点击打开目录",
             FontSize = 11,
             Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8")),
             Margin = new Thickness(0, 3, 0, 0),
@@ -125,8 +128,33 @@ public partial class FloatingDropBar : Window
             // 子标签向右缩进，清晰呈现“主标签 → 子标签”两级归属关系
             Margin = tag.IsSubTag ? new Thickness(14, 0, 0, 6) : new Thickness(0, 0, 0, 7),
             AllowDrop = true,
-            ToolTip = $"{tag.EffectiveDisplayPath}\n目标位置：{tag.TargetDir}",
+            Cursor = System.Windows.Input.Cursors.Hand,
+            ToolTip = $"{tag.EffectiveDisplayPath}\n点击打开：{tag.TargetDir}",
             Child = grid,
+        };
+
+        card.MouseEnter += (_, _) =>
+        {
+            card.Background = hoverBg;
+            card.BorderBrush = hoverBorder;
+        };
+
+        card.MouseLeave += (_, _) =>
+        {
+            card.Background = normalBg;
+            card.BorderBrush = normalBorder;
+        };
+
+        // 阻止点击事件冒泡到外层 Container 的 DragMove()，确保单击标签可稳定打开目录
+        card.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+        };
+
+        card.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            TagClicked?.Invoke(tag);
         };
 
         card.DragEnter += (_, e) =>
@@ -152,7 +180,7 @@ public partial class FloatingDropBar : Window
             card.Background = normalBg;
             card.BorderBrush = normalBorder;
             card.BorderThickness = new Thickness(1);
-            hintText.Text = "拖入文件/文件夹到此归档";
+            hintText.Text = "拖入归档 · 点击打开目录";
             hintText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8"));
         };
 
@@ -161,7 +189,7 @@ public partial class FloatingDropBar : Window
             card.Background = normalBg;
             card.BorderBrush = normalBorder;
             card.BorderThickness = new Thickness(1);
-            hintText.Text = "拖入文件/文件夹到此归档";
+            hintText.Text = "拖入归档 · 点击打开目录";
             hintText.Foreground = new SolidColorBrush((WpfColor)WpfColorConverter.ConvertFromString("#94A3B8"));
 
             if (e.Data.GetDataPresent(WpfDataFormats.FileDrop) &&
@@ -206,7 +234,7 @@ public partial class FloatingDropBar : Window
 
     private void OpenMainBtn_Click(object sender, RoutedEventArgs e)
     {
-        OpenMainRequested?.Invoke();
+        ToggleMainRequested?.Invoke();
     }
 
     private void HideBtn_Click(object sender, RoutedEventArgs e)

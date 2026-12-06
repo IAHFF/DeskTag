@@ -64,7 +64,8 @@ public partial class MainWindow : Window
 
         _dropBar = new FloatingDropBar();
         _dropBar.FilesDropped += OnFilesDroppedToTag;
-        _dropBar.OpenMainRequested += ShowAndActivate;
+        _dropBar.TagClicked += OnDropBarTagClicked;
+        _dropBar.ToggleMainRequested += ToggleMainWindow;
 
         _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         _debounceTimer.Tick += (_, _) =>
@@ -934,6 +935,34 @@ public partial class MainWindow : Window
     #endregion
 
     #region 窗口与托盘生命周期
+
+    private void OnDropBarTagClicked(TagRule tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag.TargetDir)) return;
+        try
+        {
+            // 若该标签绑定的目录尚未创建，自动创建后打开，保证每次点击都有明确响应
+            Directory.CreateDirectory(tag.TargetDir);
+            ShellIntegration.OpenInExplorer(tag.TargetDir);
+            _dropBar.ShowFeedback($"已打开 {tag.EffectiveDisplayPath} 目录");
+        }
+        catch (Exception ex)
+        {
+            _dropBar.ShowFeedback($"打开目录失败：{ex.Message}");
+        }
+    }
+
+    public void ToggleMainWindow()
+    {
+        if (!IsVisible || WindowState == WindowState.Minimized)
+        {
+            ShowAndActivate();
+        }
+        else
+        {
+            WindowState = WindowState.Minimized;
+        }
+    }
 
     public void ShowAndActivate()
     {
