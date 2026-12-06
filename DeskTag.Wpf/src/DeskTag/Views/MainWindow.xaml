@@ -746,7 +746,7 @@
                                                FontSize="14"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="当前版本：v3.0.0。填入你的 GitHub 仓库（格式：用户名/仓库名）即可一键检测最新 Release 并下载升级。"
+                                    <TextBlock Text="当前版本：v3.0.0。已默认关联官方仓库 IAHFF/DeskTag，点击即可检测最新 Release 并下载升级。"
                                                FontSize="12"
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                TextWrapping="Wrap"
@@ -759,7 +759,7 @@
                                         <TextBox x:Name="UpdateRepoBox"
                                                  Style="{StaticResource FluentTextBox}"
                                                  Margin="0,0,8,0"
-                                                 ToolTip="例如：yourname/DeskTag"/>
+                                                 ToolTip="GitHub 仓库地址（默认：IAHFF/DeskTag）"/>
                                         <Button x:Name="CheckUpdateBtn"
                                                 Grid.Column="1"
                                                 Content="检查更新"

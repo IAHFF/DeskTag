@@ -174,7 +174,7 @@ public sealed class AppDataState
     /// <summary>用户可选的额外自定义收件箱目录。</summary>
     public string CustomInboxDir { get; set; } = string.Empty;
     /// <summary>GitHub Releases 更新检查仓库地址（格式：owner/repo）。</summary>
-    public string UpdateRepoSlug { get; set; } = string.Empty;
+    public string UpdateRepoSlug { get; set; } = "IAHFF/DeskTag";
     /// <summary>自动归档规则运行模式。</summary>
     public AutoRuleMode AutoRuleMode { get; set; } = AutoRuleMode.Off;
     /// <summary>桌面冷却期（小时）：0 表示立即触发，大于 0 表示文件超过该小时数未修改再自动归档。</summary>

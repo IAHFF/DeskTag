@@ -306,7 +306,10 @@ public partial class MainWindow : Window
         HotkeyRecordBox.Text = string.IsNullOrWhiteSpace(state.GlobalHotkeyDisplay) ? "Alt + Q" : state.GlobalHotkeyDisplay;
         MonitorDownloadsCheck.IsChecked = state.MonitorDownloadsFolder;
         CustomInboxBox.Text = state.CustomInboxDir;
-        UpdateRepoBox.Text = state.UpdateRepoSlug;
+        // 若旧配置尚未填写更新仓库，自动填充为默认官方仓库 IAHFF/DeskTag
+        UpdateRepoBox.Text = string.IsNullOrWhiteSpace(state.UpdateRepoSlug)
+            ? UpdateCheckService.DefaultRepoSlug
+            : state.UpdateRepoSlug;
         PortableModeCheck.IsChecked = DataStore.IsPortableMode();
 
         ThemeModeCombo.SelectedIndex = state.Theme switch

@@ -399,7 +399,9 @@ public sealed class DataStore
             state.GlobalHotkeyDisplay = string.IsNullOrWhiteSpace(imported.GlobalHotkeyDisplay) ? "Alt + Q" : imported.GlobalHotkeyDisplay;
             state.MonitorDownloadsFolder = imported.MonitorDownloadsFolder;
             state.CustomInboxDir = imported.CustomInboxDir ?? string.Empty;
-            state.UpdateRepoSlug = imported.UpdateRepoSlug ?? string.Empty;
+            state.UpdateRepoSlug = string.IsNullOrWhiteSpace(imported.UpdateRepoSlug)
+                ? UpdateCheckService.DefaultRepoSlug
+                : imported.UpdateRepoSlug;
             state.AutoRuleMode = imported.AutoRuleMode;
             state.CooldownHours = imported.CooldownHours;
             state.InitializedDefaults = true;

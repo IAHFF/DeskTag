@@ -18,6 +18,9 @@ public sealed record UpdateCheckResult(
 /// </summary>
 public static class UpdateCheckService
 {
+    /// <summary>默认官方 GitHub Releases 仓库地址。</summary>
+    public const string DefaultRepoSlug = "IAHFF/DeskTag";
+
     private static readonly HttpClient Client = new()
     {
         Timeout = TimeSpan.FromSeconds(8),
